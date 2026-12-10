@@ -1,0 +1,686 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Menu, Search, Download, X, AlertTriangle } from 'lucide-react';
+import type {
+  AppView,
+  BackupPayload,
+  EncryptedVaultRecord,
+  Note,
+  OverviewWidgetSettings,
+  TaskPriority,
+  ToastMessage,
+  VaultItem,
+  WorkspaceData,
+  WorkspaceSettings,
+} from './types/workspace';
+import {
+  createId,
+  getTodayKey,
+  loadEncryptedVault,
+  loadWorkspaceData,
+  saveEncryptedVault,
+  saveWorkspaceData,
+} from './lib/storage';
+import { applyThemeAndAccent } from './lib/theme';
+import { decryptVaultItems, encryptVaultItems } from './lib/crypto';
+import {
+  buildBackupPayload,
+  downloadBackupJson,
+  mergeWorkspaces,
+  shouldShowBackupReminder,
+} from './lib/backup';
+import { Sidebar } from './components/Sidebar';
+import { ToastContainer } from './components/ToastContainer';
+import { CommandPalette } from './components/CommandPalette';
+import { OverviewView } from './components/OverviewView';
+import { NotesHubView } from './components/NotesHubView';
+import { TasksHabitsView } from './components/TasksHabitsView';
+import { VaultView } from './components/VaultView';
+import { SettingsView } from './components/SettingsView';
+
+const VAULT_INACTIVITY_MS = 5 * 60 * 1000;
+
+export const App: React.FC = () => {
+  const [workspace, setWorkspace] = useState<WorkspaceData>(() => loadWorkspaceData());
+  const [encryptedVault, setEncryptedVault] = useState<EncryptedVaultRecord | null>(() =>
+    loadEncryptedVault()
+  );
+
+  // Ephemeral decrypted vault session (never persisted in plaintext)
+  const [vaultUnlocked, setVaultUnlocked] = useState(false);
+  const [vaultItems, setVaultItems] = useState<VaultItem[]>([]);
+  const masterPasswordRef = useRef<string | null>(null);
+
+  // UI Navigation & Modals
+  const [activeView, setActiveView] = useState<AppView>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Cross-view deep links
+  const [selectedFolderId, setSelectedFolderId] = useState<string | 'all' | 'pinned'>('all');
+  const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
+  const [autoOpenNewNote, setAutoOpenNewNote] = useState(false);
+  const [autoFocusNewTask, setAutoFocusNewTask] = useState(false);
+
+  const pushToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string) => {
+      const id = createId('toast');
+      setToasts((prev) => [...prev.slice(-3), { id, type, title, description }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    },
+    []
+  );
+
+  // Persist workspace safely
+  useEffect(() => {
+    saveWorkspaceData(workspace);
+  }, [workspace]);
+
+  // Apply Light/Dark theme + Accent CSS variables
+  useEffect(() => {
+    applyThemeAndAccent(workspace.settings.theme, workspace.settings.accentColor);
+  }, [workspace.settings.theme, workspace.settings.accentColor]);
+
+  // Update document title
+  useEffect(() => {
+    document.title = `${workspace.settings.workspaceName || 'MySpace OS'} — Local-First Workspace`;
+  }, [workspace.settings.workspaceName]);
+
+  // Global Ctrl+K / Cmd+K Command Palette shortcut
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const lockVault = useCallback(
+    (silent: boolean = false) => {
+      masterPasswordRef.current = null;
+      setVaultUnlocked(false);
+      setVaultItems([]);
+      if (!silent) {
+        pushToast('info', 'Private Vault Locked', 'Decrypted session cleared from memory.');
+      }
+    },
+    [pushToast]
+  );
+
+  // 5-minute inactivity auto-lock for Private Vault
+  useEffect(() => {
+    if (!vaultUnlocked) return;
+    let timeoutId: number;
+
+    const resetInactivityTimer = () => {
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        masterPasswordRef.current = null;
+        setVaultUnlocked(false);
+        setVaultItems([]);
+        pushToast('info', 'Vault Auto-Locked', 'Locked after 5 minutes of inactivity.');
+      }, VAULT_INACTIVITY_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'mousemove', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetInactivityTimer, { passive: true }));
+    resetInactivityTimer();
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      events.forEach((ev) => window.removeEventListener(ev, resetInactivityTimer));
+    };
+  }, [vaultUnlocked, pushToast]);
+
+  // Clipboard helper
+  const handleCopyText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast('success', `${label} copied`, 'Copied to your clipboard.');
+      } catch {
+        pushToast('error', 'Clipboard unavailable', 'Please copy the text manually.');
+      }
+    },
+    [pushToast]
+  );
+
+  // Overview Quick Brain Dump
+  const handleQuickDump = (text: string, folderId: string) => {
+    const now = new Date().toISOString();
+    const firstLine = text.split('\n')[0].trim();
+    const title = firstLine.length > 48 ? `${firstLine.slice(0, 48)}...` : firstLine;
+    const newNote: Note = {
+      id: createId('note'),
+      title: title || 'Quick Note',
+      folderId,
+      tags: ['quick-dump'],
+      body: text,
+      checklist: [],
+      pinned: false,
+      dueDate: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: [newNote, ...prev.notes],
+    }));
+    const folder = workspace.folders.find((f) => f.id === folderId);
+    pushToast('success', 'Saved to Memory Hub', folder ? `Added to ${folder.emoji} ${folder.name}` : undefined);
+  };
+
+  // Folder & Note handlers
+  const handleCreateFolder = (name: string, emoji: string) => {
+    const newFolder = { id: createId('folder'), name, emoji, createdAt: new Date().toISOString() };
+    setWorkspace((prev) => ({ ...prev, folders: [...prev.folders, newFolder] }));
+    setSelectedFolderId(newFolder.id);
+    pushToast('success', 'Folder Created', `${emoji} ${name}`);
+  };
+
+  const handleRenameFolder = (folderId: string, name: string, emoji: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      folders: prev.folders.map((f) => (f.id === folderId ? { ...f, name, emoji } : f)),
+    }));
+    pushToast('success', 'Folder Updated', `${emoji} ${name}`);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    setWorkspace((prev) => {
+      if (prev.folders.length <= 1) return prev;
+      const remaining = prev.folders.filter((f) => f.id !== folderId);
+      const fallbackId = remaining[0].id;
+      return {
+        ...prev,
+        folders: remaining,
+        notes: prev.notes.map((n) => (n.folderId === folderId ? { ...n, folderId: fallbackId } : n)),
+      };
+    });
+    if (selectedFolderId === folderId) {
+      setSelectedFolderId('all');
+    }
+    pushToast('info', 'Folder Deleted', 'Notes moved to remaining folder.');
+  };
+
+  const handleSaveNote = (noteData: Omit<Note, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => {
+    const now = new Date().toISOString();
+    if (noteData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) =>
+          n.id === noteData.id
+            ? {
+                ...n,
+                ...noteData,
+                id: n.id,
+                updatedAt: now,
+              }
+            : n
+        ),
+      }));
+      pushToast('success', 'Memory Updated');
+    } else {
+      const created: Note = {
+        ...noteData,
+        id: createId('note'),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setWorkspace((prev) => ({ ...prev, notes: [created, ...prev.notes] }));
+      pushToast('success', 'Memory Saved');
+    }
+  };
+
+  const handleDeleteNote = (noteId: string) => {
+    setWorkspace((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
+    pushToast('info', 'Memory Deleted');
+  };
+
+  const handleTogglePinNote = (noteId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId ? { ...n, pinned: !n.pinned, updatedAt: new Date().toISOString() } : n
+      ),
+    }));
+  };
+
+  const handleToggleChecklistItem = (noteId: string, itemId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === noteId
+          ? {
+              ...n,
+              checklist: n.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)),
+              updatedAt: new Date().toISOString(),
+            }
+          : n
+      ),
+    }));
+  };
+
+  // Tasks & Habits handlers
+  const handleAddTask = (title: string, priority: TaskPriority, dueDate: string | null) => {
+    const now = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      tasks: [
+        {
+          id: createId('task'),
+          title,
+          priority,
+          dueDate,
+          done: false,
+          createdAt: now,
+          completedAt: null,
+        },
+        ...prev.tasks,
+      ],
+    }));
+  };
+
+  const handleToggleTask = (taskId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? { ...t, done: !t.done, completedAt: !t.done ? new Date().toISOString() : null }
+          : t
+      ),
+    }));
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setWorkspace((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
+  };
+
+  const handleClearCompletedTasks = () => {
+    setWorkspace((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => !t.done) }));
+    pushToast('info', 'Completed Tasks Cleared');
+  };
+
+  const handleAddHabit = (name: string, emoji: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      habits: [
+        ...prev.habits,
+        {
+          id: createId('habit'),
+          name,
+          emoji,
+          completedDates: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+    pushToast('success', 'Habit Created', `${emoji} ${name}`);
+  };
+
+  const handleToggleHabitDate = (habitId: string, dateKey: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      habits: prev.habits.map((h) => {
+        if (h.id !== habitId) return h;
+        const exists = h.completedDates.includes(dateKey);
+        return {
+          ...h,
+          completedDates: exists
+            ? h.completedDates.filter((d) => d !== dateKey)
+            : [...h.completedDates, dateKey].sort(),
+        };
+      }),
+    }));
+  };
+
+  const handleDeleteHabit = (habitId: string) => {
+    setWorkspace((prev) => ({ ...prev, habits: prev.habits.filter((h) => h.id !== habitId) }));
+    pushToast('info', 'Habit Removed');
+  };
+
+  const handleFocusSessionCompleted = useCallback(() => {
+    const today = getTodayKey();
+    setWorkspace((prev) => ({
+      ...prev,
+      focusStats:
+        prev.focusStats.date === today
+          ? { date: today, completedCount: prev.focusStats.completedCount + 1 }
+          : { date: today, completedCount: 1 },
+    }));
+    pushToast('success', 'Focus Session Complete!', 'Great work — take a short break.');
+  }, [pushToast]);
+
+  // Vault cryptographic handlers
+  const handleSetupVault = async (masterPassword: string) => {
+    const record = await encryptVaultItems([], masterPassword);
+    saveEncryptedVault(record);
+    setEncryptedVault(record);
+    masterPasswordRef.current = masterPassword;
+    setVaultItems([]);
+    setVaultUnlocked(true);
+    pushToast('success', 'Private Vault Created', 'Encrypted with AES-256-GCM.');
+  };
+
+  const handleUnlockVault = async (masterPassword: string) => {
+    if (!encryptedVault) throw new Error('Vault is not initialized.');
+    const items = await decryptVaultItems(encryptedVault, masterPassword);
+    masterPasswordRef.current = masterPassword;
+    setVaultItems(items);
+    setVaultUnlocked(true);
+    pushToast('success', 'Private Vault Unlocked');
+  };
+
+  const handleSaveVaultItems = async (items: VaultItem[]) => {
+    if (!masterPasswordRef.current) {
+      pushToast('error', 'Vault Locked', 'Please unlock your vault again.');
+      return;
+    }
+    const record = await encryptVaultItems(items, masterPasswordRef.current);
+    saveEncryptedVault(record);
+    setEncryptedVault(record);
+    setVaultItems(items);
+    pushToast('success', 'Vault Updated', 'Saved and re-encrypted locally.');
+  };
+
+  const handleChangeMasterPassword = async (currentPassword: string, newPassword: string) => {
+    if (!encryptedVault) throw new Error('Vault is not initialized.');
+    const items = await decryptVaultItems(encryptedVault, currentPassword);
+    const updatedRecord = await encryptVaultItems(items, newPassword);
+    saveEncryptedVault(updatedRecord);
+    setEncryptedVault(updatedRecord);
+    masterPasswordRef.current = newPassword;
+    setVaultItems(items);
+    pushToast('success', 'Master Password Changed', 'Vault re-encrypted with new key.');
+  };
+
+  const handleWipeVault = () => {
+    saveEncryptedVault(null);
+    setEncryptedVault(null);
+    masterPasswordRef.current = null;
+    setVaultItems([]);
+    setVaultUnlocked(false);
+    pushToast('info', 'Private Vault Wiped', 'You can create a new vault anytime.');
+  };
+
+  // Settings & Backup handlers
+  const handleUpdateSettings = (patch: Partial<WorkspaceSettings>) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...patch },
+    }));
+  };
+
+  const handleToggleOverviewWidget = (key: keyof OverviewWidgetSettings) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        overviewWidgets: {
+          ...prev.settings.overviewWidgets,
+          [key]: !prev.settings.overviewWidgets[key],
+        },
+      },
+    }));
+  };
+
+  const handleExportBackup = () => {
+    const exportedAt = new Date().toISOString();
+    const updatedWorkspace: WorkspaceData = {
+      ...workspace,
+      settings: {
+        ...workspace.settings,
+        lastBackupAt: exportedAt,
+        backupBannerDismissedAt: null,
+      },
+    };
+    setWorkspace(updatedWorkspace);
+    const payload = buildBackupPayload(updatedWorkspace, encryptedVault);
+    downloadBackupJson(payload);
+    pushToast('success', 'Backup Exported', 'Saved locally with encrypted vault.');
+  };
+
+  const handleImportBackup = (payload: BackupPayload, mode: 'merge' | 'replace') => {
+    if (mode === 'merge') {
+      setWorkspace((prev) => mergeWorkspaces(prev, payload.workspace));
+      if (!encryptedVault && payload.encryptedVault) {
+        saveEncryptedVault(payload.encryptedVault);
+        setEncryptedVault(payload.encryptedVault);
+      }
+      pushToast('success', 'Backup Merged', 'Added missing items without overwriting recent work.');
+    } else {
+      setWorkspace(payload.workspace);
+      saveEncryptedVault(payload.encryptedVault);
+      setEncryptedVault(payload.encryptedVault);
+      lockVault(true);
+      pushToast('success', 'Workspace Restored', 'Replaced local workspace with backup.');
+    }
+  };
+
+  const showBackupBanner = shouldShowBackupReminder(workspace);
+  const activeTasksCount = workspace.tasks.filter((t) => !t.done).length;
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      <Sidebar
+        activeView={activeView}
+        onSelectView={setActiveView}
+        workspaceName={workspace.settings.workspaceName || 'MySpace OS'}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        vaultConfigured={encryptedVault !== null}
+        vaultUnlocked={vaultUnlocked}
+        theme={workspace.settings.theme}
+        onToggleTheme={() =>
+          handleUpdateSettings({
+            theme: workspace.settings.theme === 'dark' ? 'light' : 'dark',
+          })
+        }
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        notesCount={workspace.notes.length}
+        activeTasksCount={activeTasksCount}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Mobile Top Bar */}
+        <header className="md:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="p-2 -ml-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="text-sm font-semibold truncate">
+            {workspace.settings.workspaceName || 'MySpace OS'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="p-2 -mr-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Search workspace"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+        </header>
+
+        {/* Main Content */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-10 py-6 sm:py-8 max-w-6xl w-full mx-auto space-y-6">
+          {/* 7-Day Backup Reminder Banner */}
+          {showBackupBanner && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  It&apos;s been over 7 days since your last local backup. Export a JSON snapshot to keep your data safe.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Backup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdateSettings({ backupBannerDismissedAt: new Date().toISOString() })
+                  }
+                  className="p-1.5 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-500/20"
+                  aria-label="Dismiss backup reminder"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeView === 'overview' && (
+            <OverviewView
+              settings={workspace.settings}
+              folders={workspace.folders}
+              notes={workspace.notes}
+              tasks={workspace.tasks}
+              habits={workspace.habits}
+              vaultConfigured={encryptedVault !== null}
+              vaultUnlocked={vaultUnlocked}
+              onQuickDump={handleQuickDump}
+              onToggleTask={handleToggleTask}
+              onToggleHabitToday={(habitId) => handleToggleHabitDate(habitId, getTodayKey())}
+              onNavigate={setActiveView}
+              onOpenNote={(noteId) => {
+                setSelectedFolderId('all');
+                setHighlightedNoteId(noteId);
+                setActiveView('notes');
+              }}
+            />
+          )}
+
+          {activeView === 'notes' && (
+            <NotesHubView
+              folders={workspace.folders}
+              notes={workspace.notes}
+              selectedFolderId={selectedFolderId}
+              onSelectFolderId={setSelectedFolderId}
+              highlightedNoteId={highlightedNoteId}
+              onClearHighlightedNote={() => setHighlightedNoteId(null)}
+              autoOpenNewNote={autoOpenNewNote}
+              onConsumeAutoOpenNewNote={() => setAutoOpenNewNote(false)}
+              onCreateFolder={handleCreateFolder}
+              onRenameFolder={handleRenameFolder}
+              onDeleteFolder={handleDeleteFolder}
+              onSaveNote={handleSaveNote}
+              onDeleteNote={handleDeleteNote}
+              onTogglePinNote={handleTogglePinNote}
+              onToggleChecklistItem={handleToggleChecklistItem}
+              onCopyText={handleCopyText}
+            />
+          )}
+
+          {activeView === 'tasks' && (
+            <TasksHabitsView
+              tasks={workspace.tasks}
+              habits={workspace.habits}
+              focusStats={workspace.focusStats}
+              timerMuted={workspace.settings.timerMuted}
+              autoFocusNewTask={autoFocusNewTask}
+              onConsumeAutoFocusNewTask={() => setAutoFocusNewTask(false)}
+              onAddTask={handleAddTask}
+              onToggleTask={handleToggleTask}
+              onDeleteTask={handleDeleteTask}
+              onClearCompletedTasks={handleClearCompletedTasks}
+              onAddHabit={handleAddHabit}
+              onToggleHabitDate={handleToggleHabitDate}
+              onDeleteHabit={handleDeleteHabit}
+              onToggleTimerMute={() =>
+                handleUpdateSettings({ timerMuted: !workspace.settings.timerMuted })
+              }
+              onFocusSessionCompleted={handleFocusSessionCompleted}
+            />
+          )}
+
+          {activeView === 'vault' && (
+            <VaultView
+              vaultConfigured={encryptedVault !== null}
+              vaultUnlocked={vaultUnlocked}
+              vaultItems={vaultItems}
+              onSetupVault={handleSetupVault}
+              onUnlockVault={handleUnlockVault}
+              onLockVault={() => lockVault(false)}
+              onSaveVaultItems={handleSaveVaultItems}
+              onChangeMasterPassword={handleChangeMasterPassword}
+              onWipeVault={handleWipeVault}
+              onCopyText={handleCopyText}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              settings={workspace.settings}
+              onUpdateSettings={handleUpdateSettings}
+              onToggleOverviewWidget={handleToggleOverviewWidget}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onShowError={(title, desc) => pushToast('error', title, desc)}
+            />
+          )}
+        </main>
+      </div>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        notes={workspace.notes}
+        folders={workspace.folders}
+        tasks={workspace.tasks}
+        theme={workspace.settings.theme}
+        vaultUnlocked={vaultUnlocked}
+        vaultConfigured={encryptedVault !== null}
+        onNavigate={setActiveView}
+        onOpenFolder={(folderId) => {
+          setSelectedFolderId(folderId);
+          setActiveView('notes');
+        }}
+        onOpenNote={(noteId) => {
+          setSelectedFolderId('all');
+          setHighlightedNoteId(noteId);
+          setActiveView('notes');
+        }}
+        onNewNote={() => {
+          setActiveView('notes');
+          setAutoOpenNewNote(true);
+        }}
+        onNewTask={() => {
+          setActiveView('tasks');
+          setAutoFocusNewTask(true);
+        }}
+        onToggleTheme={() =>
+          handleUpdateSettings({
+            theme: workspace.settings.theme === 'dark' ? 'light' : 'dark',
+          })
+        }
+        onExportBackup={handleExportBackup}
+        onLockVault={() => lockVault(false)}
+      />
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+};
+
+export default App;
