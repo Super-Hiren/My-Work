@@ -5,6 +5,10 @@ import {
   BookOpen,
   Calendar as CalendarIcon,
   CheckSquare,
+  FolderKanban,
+  FolderOpen,
+  BarChart3,
+  Wallet,
   Shield,
   Settings,
   Plus,
@@ -16,11 +20,20 @@ import {
   FileText,
   ArrowRight,
 } from 'lucide-react';
-import type { AppView, CalendarEvent, Folder, Note, Task, ThemeMode } from '../types/workspace';
+import type {
+  AppView,
+  CalendarEvent,
+  FileMetadata,
+  Folder,
+  Note,
+  Project,
+  Task,
+  ThemeMode,
+} from '../types/workspace';
 
 interface CommandItem {
   id: string;
-  group: 'Navigation' | 'Quick Actions' | 'Folders' | 'Notes' | 'Tasks' | 'Calendar';
+  group: 'Navigation' | 'Quick Actions' | 'Folders' | 'Notes' | 'Tasks' | 'Calendar' | 'Projects' | 'Files';
   label: string;
   subtitle?: string;
   icon: React.ReactNode;
@@ -34,6 +47,8 @@ interface CommandPaletteProps {
   folders: Folder[];
   tasks: Task[];
   events?: CalendarEvent[];
+  projects?: Project[];
+  files?: FileMetadata[];
   theme: ThemeMode;
   vaultUnlocked: boolean;
   vaultConfigured: boolean;
@@ -43,6 +58,8 @@ interface CommandPaletteProps {
   onNewNote: () => void;
   onNewTask: () => void;
   onNewEvent?: () => void;
+  onNewProject?: () => void;
+  onNewTransaction?: () => void;
   onToggleTheme: () => void;
   onExportBackup: () => void;
   onLockVault: () => void;
@@ -55,6 +72,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   folders,
   tasks,
   events = [],
+  projects = [],
+  files = [],
   theme,
   vaultUnlocked,
   vaultConfigured,
@@ -64,6 +83,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onNewNote,
   onNewTask,
   onNewEvent,
+  onNewProject,
+  onNewTransaction,
   onToggleTheme,
   onExportBackup,
   onLockVault,
@@ -98,6 +119,38 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Month, Week, and Agenda schedule',
         icon: <CalendarIcon className="w-4 h-4" />,
         onSelect: () => onNavigate('calendar'),
+      },
+      {
+        id: 'nav-projects',
+        group: 'Navigation',
+        label: 'Go to Projects',
+        subtitle: 'Active, paused, and completed projects',
+        icon: <FolderKanban className="w-4 h-4" />,
+        onSelect: () => onNavigate('projects'),
+      },
+      {
+        id: 'nav-finance',
+        group: 'Navigation',
+        label: 'Go to Finance Tracker',
+        subtitle: 'Income, expenses, budgets, and CSV export',
+        icon: <Wallet className="w-4 h-4" />,
+        onSelect: () => onNavigate('finance'),
+      },
+      {
+        id: 'nav-files',
+        group: 'Navigation',
+        label: 'Go to Files Manager',
+        subtitle: 'Local IndexedDB file locker & preview',
+        icon: <FolderOpen className="w-4 h-4" />,
+        onSelect: () => onNavigate('files'),
+      },
+      {
+        id: 'nav-analytics',
+        group: 'Navigation',
+        label: 'Go to Analytics Dashboard',
+        subtitle: 'Tasks, habits, focus heatmap, and cashflow insights',
+        icon: <BarChart3 className="w-4 h-4" />,
+        onSelect: () => onNavigate('analytics'),
       },
       {
         id: 'nav-notes',
@@ -156,6 +209,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               subtitle: 'Schedule a meeting, deadline, or reminder',
               icon: <CalendarIcon className="w-4 h-4" />,
               onSelect: onNewEvent,
+            },
+          ]
+        : []),
+      ...(onNewProject
+        ? [
+            {
+              id: 'act-new-project',
+              group: 'Quick Actions' as const,
+              label: 'Create New Project',
+              subtitle: 'Start a project with milestones',
+              icon: <FolderKanban className="w-4 h-4" />,
+              onSelect: onNewProject,
+            },
+          ]
+        : []),
+      ...(onNewTransaction
+        ? [
+            {
+              id: 'act-new-transaction',
+              group: 'Quick Actions' as const,
+              label: 'Log Income / Expense',
+              subtitle: 'Add a transaction in Finance Tracker',
+              icon: <Wallet className="w-4 h-4" />,
+              onSelect: onNewTransaction,
             },
           ]
         : []),
@@ -233,12 +310,36 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     });
 
+    projects.forEach((proj) => {
+      list.push({
+        id: `project-${proj.id}`,
+        group: 'Projects',
+        label: `${proj.emoji} ${proj.name}`,
+        subtitle: `${proj.status} • ${proj.milestones.length} milestones`,
+        icon: <FolderKanban className="w-4 h-4" />,
+        onSelect: () => onNavigate('projects'),
+      });
+    });
+
+    files.forEach((file) => {
+      list.push({
+        id: `file-${file.id}`,
+        group: 'Files',
+        label: file.name,
+        subtitle: `${file.mimeType} • ${Math.max(1, Math.round(file.size / 1024))} KB`,
+        icon: <FolderOpen className="w-4 h-4" />,
+        onSelect: () => onNavigate('files'),
+      });
+    });
+
     return list;
   }, [
     folders,
     notes,
     tasks,
     events,
+    projects,
+    files,
     theme,
     vaultConfigured,
     vaultUnlocked,
@@ -248,6 +349,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onNewNote,
     onNewTask,
     onNewEvent,
+    onNewProject,
+    onNewTransaction,
     onToggleTheme,
     onExportBackup,
     onLockVault,

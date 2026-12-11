@@ -129,6 +129,7 @@ export interface Project {
   emoji: string;
   color: AccentColor;
   status: ProjectStatus;
+  startDate?: string | null; // YYYY-MM-DD
   targetDate: string | null; // YYYY-MM-DD
   milestones: ProjectMilestone[];
   createdAt: string;
@@ -142,7 +143,9 @@ export interface FinanceTransaction {
   type: TransactionType;
   amount: number;
   category: string;
+  title?: string;
   description: string;
+  notes?: string;
   date: string; // YYYY-MM-DD
   recurring: boolean;
   createdAt: string;

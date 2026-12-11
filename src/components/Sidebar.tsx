@@ -4,6 +4,10 @@ import {
   BookOpen,
   Calendar,
   CheckSquare,
+  FolderKanban,
+  FolderOpen,
+  BarChart3,
+  Wallet,
   Shield,
   Settings,
   PanelLeftClose,
@@ -34,6 +38,9 @@ interface SidebarProps {
   notesCount: number;
   activeTasksCount: number;
   eventsCount?: number;
+  projectsCount?: number;
+  transactionsCount?: number;
+  filesCount?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -52,6 +59,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   notesCount,
   activeTasksCount,
   eventsCount = 0,
+  projectsCount = 0,
+  transactionsCount = 0,
+  filesCount = 0,
 }) => {
   const navItems: {
     id: AppView;
@@ -61,6 +71,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     { id: 'overview', label: 'Overview', icon: Home },
     { id: 'calendar', label: 'Calendar', icon: Calendar, badge: eventsCount || undefined },
+    { id: 'projects', label: 'Projects', icon: FolderKanban, badge: projectsCount || undefined },
+    { id: 'finance', label: 'Finance', icon: Wallet, badge: transactionsCount || undefined },
+    { id: 'files', label: 'Files', icon: FolderOpen, badge: filesCount || undefined },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'notes', label: 'Work & Memory', icon: BookOpen, badge: notesCount },
     { id: 'tasks', label: 'Tasks & Habits', icon: CheckSquare, badge: activeTasksCount || undefined },
     {

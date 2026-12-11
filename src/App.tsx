@@ -5,8 +5,12 @@ import type {
   BackupPayload,
   CalendarEvent,
   EncryptedVaultRecord,
+  FileMetadata,
+  FinanceBudget,
+  FinanceTransaction,
   Note,
   OverviewWidgetSettings,
+  Project,
   TaskPriority,
   ToastMessage,
   VaultItem,
@@ -38,6 +42,10 @@ import { TasksHabitsView } from './components/TasksHabitsView';
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
 import { CalendarView, type CalendarEventInput } from './components/CalendarView';
+import { ProjectsView, type ProjectInput } from './components/ProjectsView';
+import { FinanceView, type BudgetInput, type TransactionInput } from './components/FinanceView';
+import { FilesView } from './components/FilesView';
+import { AnalyticsView } from './components/AnalyticsView';
 
 const VAULT_INACTIVITY_MS = 5 * 60 * 1000;
 
@@ -65,6 +73,8 @@ export const App: React.FC = () => {
   const [autoOpenNewNote, setAutoOpenNewNote] = useState(false);
   const [autoFocusNewTask, setAutoFocusNewTask] = useState(false);
   const [autoOpenNewEvent, setAutoOpenNewEvent] = useState(false);
+  const [autoOpenNewProject, setAutoOpenNewProject] = useState(false);
+  const [autoOpenNewTransaction, setAutoOpenNewTransaction] = useState(false);
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -348,6 +358,230 @@ export const App: React.FC = () => {
     pushToast('info', 'Event Deleted');
   };
 
+  // Projects handlers
+  const handleSaveProject = (projectData: ProjectInput) => {
+    const now = new Date().toISOString();
+    if (projectData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectData.id
+            ? {
+                ...p,
+                ...projectData,
+                id: p.id,
+                updatedAt: now,
+              }
+            : p
+        ),
+      }));
+      pushToast('success', 'Project Updated');
+    } else {
+      const created: Project = {
+        ...projectData,
+        id: createId('proj'),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setWorkspace((prev) => ({ ...prev, projects: [created, ...prev.projects] }));
+      pushToast('success', 'Project Created', `${created.emoji} ${created.name}`);
+    }
+  };
+
+  const handleDeleteProject = (projectId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== projectId),
+      notes: prev.notes.map((n) => (n.projectId === projectId ? { ...n, projectId: null } : n)),
+      tasks: prev.tasks.map((t) => (t.projectId === projectId ? { ...t, projectId: null } : t)),
+      events: prev.events.map((e) => (e.projectId === projectId ? { ...e, projectId: null } : e)),
+      files: prev.files.map((f) => (f.projectId === projectId ? { ...f, projectId: null } : f)),
+    }));
+    pushToast('info', 'Project Deleted', 'Linked items remain intact.');
+  };
+
+  const handleToggleProjectMilestone = (projectId: string, milestoneId: string) => {
+    const now = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              milestones: p.milestones.map((m) =>
+                m.id === milestoneId ? { ...m, done: !m.done } : m
+              ),
+              updatedAt: now,
+            }
+          : p
+      ),
+    }));
+  };
+
+  const handleUpdateProjectLinks = (
+    projectId: string,
+    linkedNoteIds: string[],
+    linkedTaskIds: string[]
+  ) => {
+    const noteSet = new Set(linkedNoteIds);
+    const taskSet = new Set(linkedTaskIds);
+    setWorkspace((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) => {
+        if (noteSet.has(n.id)) return { ...n, projectId };
+        if (n.projectId === projectId) return { ...n, projectId: null };
+        return n;
+      }),
+      tasks: prev.tasks.map((t) => {
+        if (taskSet.has(t.id)) return { ...t, projectId };
+        if (t.projectId === projectId) return { ...t, projectId: null };
+        return t;
+      }),
+    }));
+    pushToast('success', 'Project Links Updated');
+  };
+
+  // Finance handlers
+  const handleSaveTransaction = (txData: TransactionInput) => {
+    const now = new Date().toISOString();
+    if (txData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((tx) =>
+          tx.id === txData.id
+            ? {
+                ...tx,
+                title: txData.title,
+                description: txData.title,
+                amount: txData.amount,
+                type: txData.type,
+                category: txData.category,
+                date: txData.date,
+                notes: txData.notes,
+              }
+            : tx
+        ),
+      }));
+      pushToast('success', 'Transaction Updated');
+    } else {
+      const created: FinanceTransaction = {
+        id: createId('tx'),
+        type: txData.type,
+        amount: txData.amount,
+        category: txData.category,
+        title: txData.title,
+        description: txData.title,
+        notes: txData.notes,
+        date: txData.date,
+        recurring: false,
+        createdAt: now,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        transactions: [created, ...prev.transactions],
+      }));
+      pushToast('success', 'Transaction Added', txData.title);
+    }
+  };
+
+  const handleDeleteTransaction = (txId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      transactions: prev.transactions.filter((tx) => tx.id !== txId),
+    }));
+    pushToast('info', 'Transaction Deleted');
+  };
+
+  const handleSaveBudget = (budgetData: BudgetInput) => {
+    const now = new Date().toISOString();
+    if (budgetData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        budgets: prev.budgets.map((b) =>
+          b.id === budgetData.id
+            ? {
+                ...b,
+                category: budgetData.category,
+                monthlyLimit: budgetData.monthlyLimit,
+                month: budgetData.month,
+              }
+            : b
+        ),
+      }));
+      pushToast('success', 'Budget Updated');
+    } else {
+      // Replace existing budget for same category & month if present, else add
+      setWorkspace((prev) => {
+        const existing = prev.budgets.find(
+          (b) => b.category === budgetData.category && b.month === budgetData.month
+        );
+        if (existing) {
+          return {
+            ...prev,
+            budgets: prev.budgets.map((b) =>
+              b.id === existing.id ? { ...b, monthlyLimit: budgetData.monthlyLimit } : b
+            ),
+          };
+        }
+        const created: FinanceBudget = {
+          id: createId('bd'),
+          category: budgetData.category,
+          monthlyLimit: budgetData.monthlyLimit,
+          month: budgetData.month,
+          createdAt: now,
+        };
+        return { ...prev, budgets: [...prev.budgets, created] };
+      });
+      pushToast('success', 'Budget Saved', budgetData.category);
+    }
+  };
+
+  const handleDeleteBudget = (budgetId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      budgets: prev.budgets.filter((b) => b.id !== budgetId),
+    }));
+    pushToast('info', 'Budget Deleted');
+  };
+
+  // Files Manager handlers (metadata only; binaries live in IndexedDB)
+  const handleAddFiles = (newFiles: FileMetadata[]) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      files: [...newFiles, ...prev.files],
+    }));
+  };
+
+  const handleRenameFile = (fileId: string, newName: string) => {
+    const now = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      files: prev.files.map((f) =>
+        f.id === fileId ? { ...f, name: newName, updatedAt: now } : f
+      ),
+    }));
+    pushToast('success', 'File Renamed', newName);
+  };
+
+  const handleMoveFile = (fileId: string, folderId: string | null) => {
+    const now = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      files: prev.files.map((f) =>
+        f.id === fileId ? { ...f, folderId, updatedAt: now } : f
+      ),
+    }));
+    pushToast('success', 'File Moved');
+  };
+
+  const handleDeleteFile = (fileId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      files: prev.files.filter((f) => f.id !== fileId),
+    }));
+    pushToast('info', 'File Deleted');
+  };
+
   const handleAddHabit = (name: string, emoji: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -388,13 +622,25 @@ export const App: React.FC = () => {
 
   const handleFocusSessionCompleted = useCallback(() => {
     const today = getTodayKey();
-    setWorkspace((prev) => ({
-      ...prev,
-      focusStats:
-        prev.focusStats.date === today
-          ? { date: today, completedCount: prev.focusStats.completedCount + 1 }
-          : { date: today, completedCount: 1 },
-    }));
+    setWorkspace((prev) => {
+      const nextCount =
+        prev.focusStats.date === today ? prev.focusStats.completedCount + 1 : 1;
+      const existingLog = prev.activityHistory[today];
+      return {
+        ...prev,
+        focusStats: { date: today, completedCount: nextCount },
+        activityHistory: {
+          ...prev.activityHistory,
+          [today]: {
+            date: today,
+            focusSessions: Math.max(existingLog?.focusSessions ?? 0, nextCount),
+            focusMinutes: Math.max(existingLog?.focusMinutes ?? 0, nextCount * 25),
+            tasksCompleted: existingLog?.tasksCompleted ?? 0,
+            habitsCompleted: existingLog?.habitsCompleted ?? 0,
+          },
+        },
+      };
+    });
     pushToast('success', 'Focus Session Complete!', 'Great work — take a short break.');
   }, [pushToast]);
 
@@ -506,6 +752,7 @@ export const App: React.FC = () => {
 
   const showBackupBanner = shouldShowBackupReminder(workspace);
   const activeTasksCount = workspace.tasks.filter((t) => !t.done).length;
+  const activeProjectsCount = workspace.projects.filter((p) => p.status === 'active').length;
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
@@ -529,6 +776,9 @@ export const App: React.FC = () => {
         notesCount={workspace.notes.length}
         activeTasksCount={activeTasksCount}
         eventsCount={workspace.events.length}
+        projectsCount={activeProjectsCount}
+        transactionsCount={workspace.transactions.length}
+        filesCount={workspace.files.length}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -620,6 +870,67 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeView === 'projects' && (
+            <ProjectsView
+              projects={workspace.projects}
+              notes={workspace.notes}
+              tasks={workspace.tasks}
+              autoOpenNewProject={autoOpenNewProject}
+              onConsumeAutoOpenNewProject={() => setAutoOpenNewProject(false)}
+              onSaveProject={handleSaveProject}
+              onDeleteProject={handleDeleteProject}
+              onToggleMilestone={handleToggleProjectMilestone}
+              onUpdateProjectLinks={handleUpdateProjectLinks}
+              onOpenNote={(noteId) => {
+                setSelectedFolderId('all');
+                setHighlightedNoteId(noteId);
+                setActiveView('notes');
+              }}
+              onToggleTask={handleToggleTask}
+            />
+          )}
+
+          {activeView === 'finance' && (
+            <FinanceView
+              transactions={workspace.transactions}
+              budgets={workspace.budgets}
+              currency={workspace.settings.currency ?? '$'}
+              autoOpenNewTransaction={autoOpenNewTransaction}
+              onConsumeAutoOpenNewTransaction={() => setAutoOpenNewTransaction(false)}
+              onSaveTransaction={handleSaveTransaction}
+              onDeleteTransaction={handleDeleteTransaction}
+              onSaveBudget={handleSaveBudget}
+              onDeleteBudget={handleDeleteBudget}
+              onChangeCurrency={(currency) => handleUpdateSettings({ currency })}
+            />
+          )}
+
+          {activeView === 'files' && (
+            <FilesView
+              files={workspace.files}
+              folders={workspace.folders}
+              onAddFiles={handleAddFiles}
+              onRenameFile={handleRenameFile}
+              onMoveFile={handleMoveFile}
+              onDeleteFile={handleDeleteFile}
+              onNotify={pushToast}
+            />
+          )}
+
+          {activeView === 'analytics' && (
+            <AnalyticsView
+              tasks={workspace.tasks}
+              habits={workspace.habits}
+              notes={workspace.notes}
+              folders={workspace.folders}
+              projects={workspace.projects}
+              transactions={workspace.transactions}
+              focusStats={workspace.focusStats}
+              activityHistory={workspace.activityHistory}
+              currency={workspace.settings.currency ?? '$'}
+            />
+          )}
+
           {activeView === 'notes' && (
             <NotesHubView
               folders={workspace.folders}
@@ -698,6 +1009,8 @@ export const App: React.FC = () => {
         folders={workspace.folders}
         tasks={workspace.tasks}
         events={workspace.events}
+        projects={workspace.projects}
+        files={workspace.files}
         theme={workspace.settings.theme}
         vaultUnlocked={vaultUnlocked}
         vaultConfigured={encryptedVault !== null}
@@ -722,6 +1035,14 @@ export const App: React.FC = () => {
         onNewEvent={() => {
           setActiveView('calendar');
           setAutoOpenNewEvent(true);
+        }}
+        onNewProject={() => {
+          setActiveView('projects');
+          setAutoOpenNewProject(true);
+        }}
+        onNewTransaction={() => {
+          setActiveView('finance');
+          setAutoOpenNewTransaction(true);
         }}
         onToggleTheme={() =>
           handleUpdateSettings({
