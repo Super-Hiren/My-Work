@@ -1,4 +1,5 @@
 import type {
+  DailyActivityLog,
   EncryptedVaultRecord,
   Folder,
   Habit,
@@ -212,6 +213,90 @@ export function createStarterWorkspaceData(): WorkspaceData {
       completedCount: 0,
     },
     settings: createDefaultSettings(),
+    events: [],
+    projects: [],
+    transactions: [],
+    budgets: [],
+    files: [],
+    activityHistory: {},
+    aiConversations: [],
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Hydrates a partial/v1 or v2 workspace payload into a complete WorkspaceData object
+ * without removing or overwriting existing user data.
+ */
+export function hydrateWorkspaceData(
+  parsed: Partial<WorkspaceData> | null | undefined,
+  options?: { useStarterFallbacks?: boolean }
+): WorkspaceData {
+  const starter = createStarterWorkspaceData();
+  const useStarter = options?.useStarterFallbacks ?? true;
+  const defaultSettings = createDefaultSettings();
+  const today = getTodayKey();
+
+  const rawFocus = parsed?.focusStats;
+  const focusStats =
+    rawFocus && typeof rawFocus.date === 'string' && rawFocus.date === today
+      ? {
+          date: today,
+          completedCount: typeof rawFocus.completedCount === 'number' ? rawFocus.completedCount : 0,
+        }
+      : { date: today, completedCount: 0 };
+
+  const activityHistory: Record<string, DailyActivityLog> = isPlainRecord(parsed?.activityHistory)
+    ? { ...(parsed.activityHistory as Record<string, DailyActivityLog>) }
+    : {};
+
+  // Preserve completed focus count from a previous day if it has not been archived yet
+  if (
+    rawFocus &&
+    typeof rawFocus.date === 'string' &&
+    rawFocus.date !== today &&
+    typeof rawFocus.completedCount === 'number' &&
+    rawFocus.completedCount > 0 &&
+    !activityHistory[rawFocus.date]
+  ) {
+    activityHistory[rawFocus.date] = {
+      date: rawFocus.date,
+      focusSessions: rawFocus.completedCount,
+      focusMinutes: rawFocus.completedCount * 25,
+      tasksCompleted: 0,
+      habitsCompleted: 0,
+    };
+  }
+
+  return {
+    folders:
+      Array.isArray(parsed?.folders) && parsed.folders.length > 0
+        ? parsed.folders
+        : useStarter
+          ? starter.folders
+          : [],
+    notes: Array.isArray(parsed?.notes) ? parsed.notes : useStarter ? starter.notes : [],
+    tasks: Array.isArray(parsed?.tasks) ? parsed.tasks : useStarter ? starter.tasks : [],
+    habits: Array.isArray(parsed?.habits) ? parsed.habits : useStarter ? starter.habits : [],
+    focusStats,
+    settings: {
+      ...defaultSettings,
+      ...(parsed?.settings ?? {}),
+      overviewWidgets: {
+        ...defaultSettings.overviewWidgets,
+        ...(parsed?.settings?.overviewWidgets ?? {}),
+      },
+    },
+    events: Array.isArray(parsed?.events) ? parsed.events : [],
+    projects: Array.isArray(parsed?.projects) ? parsed.projects : [],
+    transactions: Array.isArray(parsed?.transactions) ? parsed.transactions : [],
+    budgets: Array.isArray(parsed?.budgets) ? parsed.budgets : [],
+    files: Array.isArray(parsed?.files) ? parsed.files : [],
+    activityHistory,
+    aiConversations: Array.isArray(parsed?.aiConversations) ? parsed.aiConversations : [],
   };
 }
 
@@ -224,28 +309,7 @@ export function loadWorkspaceData(): WorkspaceData {
       return starter;
     }
     const parsed = JSON.parse(raw) as Partial<WorkspaceData>;
-    const defaultSettings = createDefaultSettings();
-    const today = getTodayKey();
-    const focusStats =
-      parsed.focusStats && parsed.focusStats.date === today
-        ? parsed.focusStats
-        : { date: today, completedCount: 0 };
-
-    return {
-      folders: Array.isArray(parsed.folders) && parsed.folders.length > 0 ? parsed.folders : starter.folders,
-      notes: Array.isArray(parsed.notes) ? parsed.notes : starter.notes,
-      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : starter.tasks,
-      habits: Array.isArray(parsed.habits) ? parsed.habits : starter.habits,
-      focusStats,
-      settings: {
-        ...defaultSettings,
-        ...(parsed.settings ?? {}),
-        overviewWidgets: {
-          ...defaultSettings.overviewWidgets,
-          ...(parsed.settings?.overviewWidgets ?? {}),
-        },
-      },
-    };
+    return hydrateWorkspaceData(parsed, { useStarterFallbacks: true });
   } catch {
     return starter;
   }

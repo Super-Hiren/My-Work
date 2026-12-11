@@ -1,5 +1,10 @@
-import type { BackupPayload, EncryptedVaultRecord, WorkspaceData } from '../types/workspace';
-import { createDefaultSettings, getTodayKey } from './storage';
+import type {
+  BackupPayload,
+  DailyActivityLog,
+  EncryptedVaultRecord,
+  WorkspaceData,
+} from '../types/workspace';
+import { getTodayKey, hydrateWorkspaceData } from './storage';
 
 export function buildBackupPayload(
   workspace: WorkspaceData,
@@ -7,7 +12,7 @@ export function buildBackupPayload(
 ): BackupPayload {
   return {
     app: 'MySpace OS',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     workspace,
     encryptedVault,
@@ -28,6 +33,15 @@ export function downloadBackupJson(payload: BackupPayload): void {
   URL.revokeObjectURL(url);
 }
 
+const OPTIONAL_ARRAY_FIELDS = [
+  'events',
+  'projects',
+  'transactions',
+  'budgets',
+  'files',
+  'aiConversations',
+] as const;
+
 export function parseBackupFile(rawText: string): BackupPayload {
   let parsed: unknown;
   try {
@@ -41,42 +55,57 @@ export function parseBackupFile(rawText: string): BackupPayload {
   }
 
   const candidate = parsed as Partial<BackupPayload>;
-  if (candidate.app !== 'MySpace OS' || candidate.schemaVersion !== 1 || !candidate.workspace) {
-    throw new Error('This file is not a recognized MySpace OS v1 backup.');
+  if (
+    candidate.app !== 'MySpace OS' ||
+    (candidate.schemaVersion !== 1 && candidate.schemaVersion !== 2) ||
+    !candidate.workspace
+  ) {
+    throw new Error('This file is not a recognized MySpace OS v1 or v2 backup.');
   }
 
   const ws = candidate.workspace as Partial<WorkspaceData>;
-  if (!Array.isArray(ws.folders) || !Array.isArray(ws.notes) || !Array.isArray(ws.tasks) || !Array.isArray(ws.habits)) {
+  if (
+    !Array.isArray(ws.folders) ||
+    !Array.isArray(ws.notes) ||
+    !Array.isArray(ws.tasks) ||
+    !Array.isArray(ws.habits)
+  ) {
     throw new Error('Backup workspace sections are incomplete or corrupted.');
+  }
+
+  for (const field of OPTIONAL_ARRAY_FIELDS) {
+    const val = ws[field];
+    if (val !== undefined && !Array.isArray(val)) {
+      throw new Error(`Backup field "${field}" is corrupted.`);
+    }
+  }
+
+  if (
+    ws.activityHistory !== undefined &&
+    (typeof ws.activityHistory !== 'object' ||
+      ws.activityHistory === null ||
+      Array.isArray(ws.activityHistory))
+  ) {
+    throw new Error('Backup field "activityHistory" is corrupted.');
   }
 
   if (candidate.encryptedVault !== null && candidate.encryptedVault !== undefined) {
     const v = candidate.encryptedVault;
-    if (v.algorithm !== 'AES-GCM' || typeof v.ciphertext !== 'string' || typeof v.salt !== 'string' || typeof v.iv !== 'string') {
+    if (
+      v.algorithm !== 'AES-GCM' ||
+      typeof v.ciphertext !== 'string' ||
+      typeof v.salt !== 'string' ||
+      typeof v.iv !== 'string'
+    ) {
       throw new Error('Encrypted vault section inside backup is invalid.');
     }
   }
 
-  const defaults = createDefaultSettings();
-  const normalizedWorkspace: WorkspaceData = {
-    folders: ws.folders,
-    notes: ws.notes,
-    tasks: ws.tasks,
-    habits: ws.habits,
-    focusStats: ws.focusStats ?? { date: getTodayKey(), completedCount: 0 },
-    settings: {
-      ...defaults,
-      ...(ws.settings ?? {}),
-      overviewWidgets: {
-        ...defaults.overviewWidgets,
-        ...(ws.settings?.overviewWidgets ?? {}),
-      },
-    },
-  };
+  const normalizedWorkspace = hydrateWorkspaceData(ws, { useStarterFallbacks: false });
 
   return {
     app: 'MySpace OS',
-    schemaVersion: 1,
+    schemaVersion: candidate.schemaVersion,
     exportedAt: candidate.exportedAt ?? new Date().toISOString(),
     workspace: normalizedWorkspace,
     encryptedVault: candidate.encryptedVault ?? null,
@@ -85,8 +114,33 @@ export function parseBackupFile(rawText: string): BackupPayload {
 
 function mergeById<T extends { id: string }>(existing: T[], incoming: T[]): T[] {
   const existingIds = new Set(existing.map((item) => item.id));
-  const additions = incoming.filter((item) => item && typeof item.id === 'string' && !existingIds.has(item.id));
+  const additions = incoming.filter(
+    (item) => item && typeof item.id === 'string' && !existingIds.has(item.id)
+  );
   return [...existing, ...additions];
+}
+
+function mergeActivityHistory(
+  current: Record<string, DailyActivityLog>,
+  incoming: Record<string, DailyActivityLog>
+): Record<string, DailyActivityLog> {
+  const merged: Record<string, DailyActivityLog> = { ...current };
+  for (const [dateKey, inc] of Object.entries(incoming)) {
+    if (!inc || typeof inc !== 'object') continue;
+    const existing = merged[dateKey];
+    if (!existing) {
+      merged[dateKey] = inc;
+    } else {
+      merged[dateKey] = {
+        date: dateKey,
+        focusSessions: Math.max(existing.focusSessions, inc.focusSessions ?? 0),
+        focusMinutes: Math.max(existing.focusMinutes, inc.focusMinutes ?? 0),
+        tasksCompleted: Math.max(existing.tasksCompleted, inc.tasksCompleted ?? 0),
+        habitsCompleted: Math.max(existing.habitsCompleted, inc.habitsCompleted ?? 0),
+      };
+    }
+  }
+  return merged;
 }
 
 export function mergeWorkspaces(current: WorkspaceData, incoming: WorkspaceData): WorkspaceData {
@@ -108,6 +162,13 @@ export function mergeWorkspaces(current: WorkspaceData, incoming: WorkspaceData)
     habits: [...mergedExistingHabits, ...newHabits],
     focusStats: current.focusStats,
     settings: current.settings,
+    events: mergeById(current.events, incoming.events),
+    projects: mergeById(current.projects, incoming.projects),
+    transactions: mergeById(current.transactions, incoming.transactions),
+    budgets: mergeById(current.budgets, incoming.budgets),
+    files: mergeById(current.files, incoming.files),
+    activityHistory: mergeActivityHistory(current.activityHistory, incoming.activityHistory),
+    aiConversations: mergeById(current.aiConversations, incoming.aiConversations),
   };
 }
 

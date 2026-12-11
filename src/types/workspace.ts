@@ -1,4 +1,15 @@
-export type AppView = 'overview' | 'notes' | 'tasks' | 'vault' | 'settings';
+export type AppView =
+  | 'overview'
+  | 'notes'
+  | 'tasks'
+  | 'vault'
+  | 'settings'
+  | 'calendar'
+  | 'projects'
+  | 'finance'
+  | 'files'
+  | 'analytics'
+  | 'ai';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -15,6 +26,9 @@ export interface OverviewWidgetSettings {
   pinnedNotes: boolean;
   priorityTasks: boolean;
   todayHabits: boolean;
+  todaySchedule?: boolean;
+  activeProjects?: boolean;
+  financeSnapshot?: boolean;
 }
 
 export interface WorkspaceSettings {
@@ -27,6 +41,7 @@ export interface WorkspaceSettings {
   backupBannerDismissedAt: string | null;
   workspaceCreatedAt: string;
   timerMuted: boolean;
+  currency?: string;
 }
 
 export interface Folder {
@@ -51,6 +66,7 @@ export interface Note {
   checklist: ChecklistItem[];
   pinned: boolean;
   dueDate: string | null; // YYYY-MM-DD optional reminder date
+  projectId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,6 +77,7 @@ export interface Task {
   priority: TaskPriority;
   dueDate: string | null; // YYYY-MM-DD
   done: boolean;
+  projectId?: string | null;
   createdAt: string;
   completedAt: string | null;
 }
@@ -77,6 +94,110 @@ export interface FocusSessionStats {
   date: string; // YYYY-MM-DD
   completedCount: number;
 }
+
+// --- Phase 1 Module Types ---
+
+export type CalendarEventCategory = 'work' | 'personal' | 'meeting' | 'deadline' | 'reminder';
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  startTime: string | null; // HH:mm
+  endTime: string | null; // HH:mm
+  allDay: boolean;
+  category: CalendarEventCategory;
+  notes: string;
+  projectId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProjectStatus = 'active' | 'paused' | 'completed' | 'archived';
+
+export interface ProjectMilestone {
+  id: string;
+  title: string;
+  dueDate: string | null; // YYYY-MM-DD
+  done: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  emoji: string;
+  color: AccentColor;
+  status: ProjectStatus;
+  targetDate: string | null; // YYYY-MM-DD
+  milestones: ProjectMilestone[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TransactionType = 'income' | 'expense';
+
+export interface FinanceTransaction {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  category: string;
+  description: string;
+  date: string; // YYYY-MM-DD
+  recurring: boolean;
+  createdAt: string;
+}
+
+export interface FinanceBudget {
+  id: string;
+  category: string;
+  monthlyLimit: number;
+  month: string; // YYYY-MM or 'default'
+  createdAt: string;
+}
+
+export interface FileMetadata {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  folderId?: string | null;
+  projectId?: string | null;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyActivityLog {
+  date: string; // YYYY-MM-DD
+  focusSessions: number;
+  focusMinutes: number;
+  tasksCompleted: number;
+  habitsCompleted: number;
+}
+
+export type AiMode = 'local' | 'ollama' | 'byok';
+
+export type AiMessageRole = 'user' | 'assistant' | 'system';
+
+export interface AiMessage {
+  id: string;
+  role: AiMessageRole;
+  content: string;
+  createdAt: string;
+  referencedIds?: string[];
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  mode: AiMode;
+  messages: AiMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- Private Vault & Workspace Data ---
 
 export interface VaultItem {
   id: string;
@@ -108,11 +229,20 @@ export interface WorkspaceData {
   habits: Habit[];
   focusStats: FocusSessionStats;
   settings: WorkspaceSettings;
+  events: CalendarEvent[];
+  projects: Project[];
+  transactions: FinanceTransaction[];
+  budgets: FinanceBudget[];
+  files: FileMetadata[];
+  activityHistory: Record<string, DailyActivityLog>;
+  aiConversations: AiConversation[];
 }
+
+export type BackupSchemaVersion = 1 | 2;
 
 export interface BackupPayload {
   app: 'MySpace OS';
-  schemaVersion: 1;
+  schemaVersion: BackupSchemaVersion;
   exportedAt: string;
   workspace: WorkspaceData;
   encryptedVault: EncryptedVaultRecord | null;
