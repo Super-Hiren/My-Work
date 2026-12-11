@@ -8,6 +8,7 @@ import {
   FolderKanban,
   FolderOpen,
   BarChart3,
+  Sparkles,
   Wallet,
   Shield,
   Settings,
@@ -21,6 +22,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import type {
+  AiConversation,
   AppView,
   CalendarEvent,
   FileMetadata,
@@ -33,7 +35,16 @@ import type {
 
 interface CommandItem {
   id: string;
-  group: 'Navigation' | 'Quick Actions' | 'Folders' | 'Notes' | 'Tasks' | 'Calendar' | 'Projects' | 'Files';
+  group:
+    | 'Navigation'
+    | 'Quick Actions'
+    | 'Folders'
+    | 'Notes'
+    | 'Tasks'
+    | 'Calendar'
+    | 'Projects'
+    | 'Files'
+    | 'AI';
   label: string;
   subtitle?: string;
   icon: React.ReactNode;
@@ -49,6 +60,7 @@ interface CommandPaletteProps {
   events?: CalendarEvent[];
   projects?: Project[];
   files?: FileMetadata[];
+  aiConversations?: AiConversation[];
   theme: ThemeMode;
   vaultUnlocked: boolean;
   vaultConfigured: boolean;
@@ -60,6 +72,7 @@ interface CommandPaletteProps {
   onNewEvent?: () => void;
   onNewProject?: () => void;
   onNewTransaction?: () => void;
+  onNewAiConversation?: () => void;
   onToggleTheme: () => void;
   onExportBackup: () => void;
   onLockVault: () => void;
@@ -74,6 +87,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   events = [],
   projects = [],
   files = [],
+  aiConversations = [],
   theme,
   vaultUnlocked,
   vaultConfigured,
@@ -85,6 +99,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onNewEvent,
   onNewProject,
   onNewTransaction,
+  onNewAiConversation,
   onToggleTheme,
   onExportBackup,
   onLockVault,
@@ -151,6 +166,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Tasks, habits, focus heatmap, and cashflow insights',
         icon: <BarChart3 className="w-4 h-4" />,
         onSelect: () => onNavigate('analytics'),
+      },
+      {
+        id: 'nav-ai',
+        group: 'Navigation',
+        label: 'Go to AI Assistant',
+        subtitle: 'Local conversation threads & prompt workspace',
+        icon: <Sparkles className="w-4 h-4" />,
+        onSelect: () => onNavigate('ai'),
       },
       {
         id: 'nav-notes',
@@ -233,6 +256,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               subtitle: 'Add a transaction in Finance Tracker',
               icon: <Wallet className="w-4 h-4" />,
               onSelect: onNewTransaction,
+            },
+          ]
+        : []),
+      ...(onNewAiConversation
+        ? [
+            {
+              id: 'act-new-ai',
+              group: 'Quick Actions' as const,
+              label: 'New AI Conversation',
+              subtitle: 'Open a new prompt thread in AI Assistant',
+              icon: <Sparkles className="w-4 h-4" />,
+              onSelect: onNewAiConversation,
             },
           ]
         : []),
@@ -332,6 +367,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     });
 
+    aiConversations.forEach((conv) => {
+      list.push({
+        id: `ai-${conv.id}`,
+        group: 'AI',
+        label: conv.title,
+        subtitle: `${conv.messages.length} messages`,
+        icon: <Sparkles className="w-4 h-4" />,
+        onSelect: () => onNavigate('ai'),
+      });
+    });
+
     return list;
   }, [
     folders,
@@ -340,6 +386,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     events,
     projects,
     files,
+    aiConversations,
     theme,
     vaultConfigured,
     vaultUnlocked,
@@ -351,6 +398,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onNewEvent,
     onNewProject,
     onNewTransaction,
+    onNewAiConversation,
     onToggleTheme,
     onExportBackup,
     onLockVault,

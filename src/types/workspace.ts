@@ -183,12 +183,22 @@ export type AiMode = 'local' | 'ollama' | 'byok';
 
 export type AiMessageRole = 'user' | 'assistant' | 'system';
 
+export type AiSourceKind = 'note' | 'task' | 'project' | 'event' | 'transaction';
+
+export interface AiSourceReference {
+  id: string;
+  kind: AiSourceKind;
+  title: string;
+  subtitle?: string;
+}
+
 export interface AiMessage {
   id: string;
   role: AiMessageRole;
   content: string;
   createdAt: string;
   referencedIds?: string[];
+  sources?: AiSourceReference[];
 }
 
 export interface AiConversation {

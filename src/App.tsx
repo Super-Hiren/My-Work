@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu, Search, Download, X, AlertTriangle } from 'lucide-react';
 import type {
+  AiConversation,
   AppView,
   BackupPayload,
   CalendarEvent,
@@ -46,6 +47,16 @@ import { ProjectsView, type ProjectInput } from './components/ProjectsView';
 import { FinanceView, type BudgetInput, type TransactionInput } from './components/FinanceView';
 import { FilesView } from './components/FilesView';
 import { AnalyticsView } from './components/AnalyticsView';
+import { AiView } from './components/AiView';
+import {
+  createAssistantMessage,
+  createConversation,
+  createUserMessage,
+  deriveConversationTitle,
+} from './lib/ai';
+import { createLocalDeterministicAiProvider } from './lib/localAi';
+
+const localAiProvider = createLocalDeterministicAiProvider();
 
 const VAULT_INACTIVITY_MS = 5 * 60 * 1000;
 
@@ -75,6 +86,7 @@ export const App: React.FC = () => {
   const [autoOpenNewEvent, setAutoOpenNewEvent] = useState(false);
   const [autoOpenNewProject, setAutoOpenNewProject] = useState(false);
   const [autoOpenNewTransaction, setAutoOpenNewTransaction] = useState(false);
+  const [autoCreateAiConversation, setAutoCreateAiConversation] = useState(false);
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -582,6 +594,111 @@ export const App: React.FC = () => {
     pushToast('info', 'File Deleted');
   };
 
+  // AI Assistant conversation handlers (100% local deterministic retrieval; Private Vault excluded)
+  const handleCreateAiConversation = (title?: string): AiConversation => {
+    const created = createConversation(title);
+    setWorkspace((prev) => ({
+      ...prev,
+      aiConversations: [created, ...prev.aiConversations],
+    }));
+    return created;
+  };
+
+  const handleRenameAiConversation = (conversationId: string, newTitle: string) => {
+    const now = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      aiConversations: prev.aiConversations.map((c) =>
+        c.id === conversationId ? { ...c, title: newTitle, updatedAt: now } : c
+      ),
+    }));
+    pushToast('success', 'Conversation Renamed');
+  };
+
+  const handleDeleteAiConversation = (conversationId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      aiConversations: prev.aiConversations.filter((c) => c.id !== conversationId),
+    }));
+    pushToast('info', 'Conversation Deleted');
+  };
+
+  const handleSendAiMessage = async (
+    conversationId: string | null,
+    content: string
+  ): Promise<string> => {
+    const userMsg = createUserMessage(content);
+    const existing = conversationId
+      ? workspace.aiConversations.find((c) => c.id === conversationId)
+      : undefined;
+
+    const targetId = existing ? existing.id : createId('ai');
+    const createdAt = existing ? existing.createdAt : userMsg.createdAt;
+    const derivedTitle = deriveConversationTitle(content);
+
+    // Immediately record user prompt
+    if (existing) {
+      setWorkspace((prev) => ({
+        ...prev,
+        aiConversations: prev.aiConversations.map((c) =>
+          c.id === existing.id
+            ? {
+                ...c,
+                title:
+                  c.messages.length === 0 && c.title === 'New Conversation'
+                    ? derivedTitle
+                    : c.title,
+                messages: [...c.messages, userMsg],
+                updatedAt: userMsg.createdAt,
+              }
+            : c
+        ),
+      }));
+    } else {
+      const created: AiConversation = {
+        id: targetId,
+        title: derivedTitle,
+        mode: 'local',
+        messages: [userMsg],
+        createdAt,
+        updatedAt: userMsg.createdAt,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        aiConversations: [created, ...prev.aiConversations],
+      }));
+    }
+
+    // Retrieve deterministic local answer strictly from non-vault workspace data
+    const reply = await localAiProvider.answer(content, {
+      folders: workspace.folders,
+      notes: workspace.notes,
+      tasks: workspace.tasks,
+      projects: workspace.projects,
+      events: workspace.events,
+      transactions: workspace.transactions,
+      budgets: workspace.budgets,
+      currency: workspace.settings.currency ?? '$',
+    });
+
+    const assistantMsg = createAssistantMessage(reply.content, reply.sources);
+
+    setWorkspace((prev) => ({
+      ...prev,
+      aiConversations: prev.aiConversations.map((c) =>
+        c.id === targetId
+          ? {
+              ...c,
+              messages: [...c.messages, assistantMsg],
+              updatedAt: assistantMsg.createdAt,
+            }
+          : c
+      ),
+    }));
+
+    return targetId;
+  };
+
   const handleAddHabit = (name: string, emoji: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -779,6 +896,7 @@ export const App: React.FC = () => {
         projectsCount={activeProjectsCount}
         transactionsCount={workspace.transactions.length}
         filesCount={workspace.files.length}
+        aiConversationsCount={workspace.aiConversations.length}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -931,6 +1049,20 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeView === 'ai' && (
+            <AiView
+              conversations={workspace.aiConversations}
+              autoCreateConversation={autoCreateAiConversation}
+              onConsumeAutoCreateConversation={() => setAutoCreateAiConversation(false)}
+              onCreateConversation={handleCreateAiConversation}
+              onRenameConversation={handleRenameAiConversation}
+              onDeleteConversation={handleDeleteAiConversation}
+              onSendMessage={handleSendAiMessage}
+              onNavigateSource={setActiveView}
+              providerLabel={localAiProvider.label}
+            />
+          )}
+
           {activeView === 'notes' && (
             <NotesHubView
               folders={workspace.folders}
@@ -1011,6 +1143,7 @@ export const App: React.FC = () => {
         events={workspace.events}
         projects={workspace.projects}
         files={workspace.files}
+        aiConversations={workspace.aiConversations}
         theme={workspace.settings.theme}
         vaultUnlocked={vaultUnlocked}
         vaultConfigured={encryptedVault !== null}
@@ -1043,6 +1176,10 @@ export const App: React.FC = () => {
         onNewTransaction={() => {
           setActiveView('finance');
           setAutoOpenNewTransaction(true);
+        }}
+        onNewAiConversation={() => {
+          setActiveView('ai');
+          setAutoCreateAiConversation(true);
         }}
         onToggleTheme={() =>
           handleUpdateSettings({

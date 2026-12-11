@@ -7,6 +7,7 @@ import {
   FolderKanban,
   FolderOpen,
   BarChart3,
+  Sparkles,
   Wallet,
   Shield,
   Settings,
@@ -41,6 +42,7 @@ interface SidebarProps {
   projectsCount?: number;
   transactionsCount?: number;
   filesCount?: number;
+  aiConversationsCount?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -62,6 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   projectsCount = 0,
   transactionsCount = 0,
   filesCount = 0,
+  aiConversationsCount = 0,
 }) => {
   const navItems: {
     id: AppView;
@@ -75,6 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'finance', label: 'Finance', icon: Wallet, badge: transactionsCount || undefined },
     { id: 'files', label: 'Files', icon: FolderOpen, badge: filesCount || undefined },
     { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { id: 'ai', label: 'AI Assistant', icon: Sparkles, badge: aiConversationsCount || undefined },
     { id: 'notes', label: 'Work & Memory', icon: BookOpen, badge: notesCount },
     { id: 'tasks', label: 'Tasks & Habits', icon: CheckSquare, badge: activeTasksCount || undefined },
     {
