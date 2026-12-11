@@ -3,6 +3,7 @@ import { Menu, Search, Download, X, AlertTriangle } from 'lucide-react';
 import type {
   AppView,
   BackupPayload,
+  CalendarEvent,
   EncryptedVaultRecord,
   Note,
   OverviewWidgetSettings,
@@ -36,6 +37,7 @@ import { NotesHubView } from './components/NotesHubView';
 import { TasksHabitsView } from './components/TasksHabitsView';
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
+import { CalendarView, type CalendarEventInput } from './components/CalendarView';
 
 const VAULT_INACTIVITY_MS = 5 * 60 * 1000;
 
@@ -62,6 +64,7 @@ export const App: React.FC = () => {
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
   const [autoOpenNewNote, setAutoOpenNewNote] = useState(false);
   const [autoFocusNewTask, setAutoFocusNewTask] = useState(false);
+  const [autoOpenNewEvent, setAutoOpenNewEvent] = useState(false);
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -307,6 +310,44 @@ export const App: React.FC = () => {
     pushToast('info', 'Completed Tasks Cleared');
   };
 
+  // Calendar event handlers
+  const handleSaveEvent = (eventData: CalendarEventInput) => {
+    const now = new Date().toISOString();
+    if (eventData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        events: prev.events.map((ev) =>
+          ev.id === eventData.id
+            ? {
+                ...ev,
+                ...eventData,
+                id: ev.id,
+                updatedAt: now,
+              }
+            : ev
+        ),
+      }));
+      pushToast('success', 'Event Updated');
+    } else {
+      const created: CalendarEvent = {
+        ...eventData,
+        id: createId('ev'),
+        createdAt: now,
+        updatedAt: now,
+      };
+      setWorkspace((prev) => ({ ...prev, events: [...prev.events, created] }));
+      pushToast('success', 'Event Created', `${created.title} (${created.date})`);
+    }
+  };
+
+  const handleDeleteEvent = (eventId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      events: prev.events.filter((ev) => ev.id !== eventId),
+    }));
+    pushToast('info', 'Event Deleted');
+  };
+
   const handleAddHabit = (name: string, emoji: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -487,6 +528,7 @@ export const App: React.FC = () => {
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         notesCount={workspace.notes.length}
         activeTasksCount={activeTasksCount}
+        eventsCount={workspace.events.length}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -568,6 +610,16 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeView === 'calendar' && (
+            <CalendarView
+              events={workspace.events}
+              autoOpenNewEvent={autoOpenNewEvent}
+              onConsumeAutoOpenNewEvent={() => setAutoOpenNewEvent(false)}
+              onSaveEvent={handleSaveEvent}
+              onDeleteEvent={handleDeleteEvent}
+            />
+          )}
+
           {activeView === 'notes' && (
             <NotesHubView
               folders={workspace.folders}
@@ -645,6 +697,7 @@ export const App: React.FC = () => {
         notes={workspace.notes}
         folders={workspace.folders}
         tasks={workspace.tasks}
+        events={workspace.events}
         theme={workspace.settings.theme}
         vaultUnlocked={vaultUnlocked}
         vaultConfigured={encryptedVault !== null}
@@ -665,6 +718,10 @@ export const App: React.FC = () => {
         onNewTask={() => {
           setActiveView('tasks');
           setAutoFocusNewTask(true);
+        }}
+        onNewEvent={() => {
+          setActiveView('calendar');
+          setAutoOpenNewEvent(true);
         }}
         onToggleTheme={() =>
           handleUpdateSettings({

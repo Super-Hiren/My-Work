@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Home,
   BookOpen,
+  Calendar,
   CheckSquare,
   Shield,
   Settings,
@@ -32,6 +33,7 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   notesCount: number;
   activeTasksCount: number;
+  eventsCount?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -49,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCommandPalette,
   notesCount,
   activeTasksCount,
+  eventsCount = 0,
 }) => {
   const navItems: {
     id: AppView;
@@ -57,6 +60,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     badge?: string | number;
   }[] = [
     { id: 'overview', label: 'Overview', icon: Home },
+    { id: 'calendar', label: 'Calendar', icon: Calendar, badge: eventsCount || undefined },
     { id: 'notes', label: 'Work & Memory', icon: BookOpen, badge: notesCount },
     { id: 'tasks', label: 'Tasks & Habits', icon: CheckSquare, badge: activeTasksCount || undefined },
     {

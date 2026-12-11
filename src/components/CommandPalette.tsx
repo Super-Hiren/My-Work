@@ -3,6 +3,7 @@ import {
   Search,
   Home,
   BookOpen,
+  Calendar as CalendarIcon,
   CheckSquare,
   Shield,
   Settings,
@@ -15,11 +16,11 @@ import {
   FileText,
   ArrowRight,
 } from 'lucide-react';
-import type { AppView, Folder, Note, Task, ThemeMode } from '../types/workspace';
+import type { AppView, CalendarEvent, Folder, Note, Task, ThemeMode } from '../types/workspace';
 
 interface CommandItem {
   id: string;
-  group: 'Navigation' | 'Quick Actions' | 'Folders' | 'Notes' | 'Tasks';
+  group: 'Navigation' | 'Quick Actions' | 'Folders' | 'Notes' | 'Tasks' | 'Calendar';
   label: string;
   subtitle?: string;
   icon: React.ReactNode;
@@ -32,6 +33,7 @@ interface CommandPaletteProps {
   notes: Note[];
   folders: Folder[];
   tasks: Task[];
+  events?: CalendarEvent[];
   theme: ThemeMode;
   vaultUnlocked: boolean;
   vaultConfigured: boolean;
@@ -40,6 +42,7 @@ interface CommandPaletteProps {
   onOpenNote: (noteId: string) => void;
   onNewNote: () => void;
   onNewTask: () => void;
+  onNewEvent?: () => void;
   onToggleTheme: () => void;
   onExportBackup: () => void;
   onLockVault: () => void;
@@ -51,6 +54,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   notes,
   folders,
   tasks,
+  events = [],
   theme,
   vaultUnlocked,
   vaultConfigured,
@@ -59,6 +63,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenNote,
   onNewNote,
   onNewTask,
+  onNewEvent,
   onToggleTheme,
   onExportBackup,
   onLockVault,
@@ -85,6 +90,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Home dashboard & daily summary',
         icon: <Home className="w-4 h-4" />,
         onSelect: () => onNavigate('overview'),
+      },
+      {
+        id: 'nav-calendar',
+        group: 'Navigation',
+        label: 'Go to Calendar',
+        subtitle: 'Month, Week, and Agenda schedule',
+        icon: <CalendarIcon className="w-4 h-4" />,
+        onSelect: () => onNavigate('calendar'),
       },
       {
         id: 'nav-notes',
@@ -134,6 +147,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Plus className="w-4 h-4" />,
         onSelect: onNewTask,
       },
+      ...(onNewEvent
+        ? [
+            {
+              id: 'act-new-event',
+              group: 'Quick Actions' as const,
+              label: 'Create Calendar Event',
+              subtitle: 'Schedule a meeting, deadline, or reminder',
+              icon: <CalendarIcon className="w-4 h-4" />,
+              onSelect: onNewEvent,
+            },
+          ]
+        : []),
       {
         id: 'act-theme',
         group: 'Quick Actions',
@@ -197,11 +222,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     });
 
+    events.forEach((ev) => {
+      list.push({
+        id: `event-${ev.id}`,
+        group: 'Calendar',
+        label: ev.title,
+        subtitle: `${ev.date}${!ev.allDay && ev.startTime ? ` • ${ev.startTime}` : ' • All day'} • ${ev.category}`,
+        icon: <CalendarIcon className="w-4 h-4" />,
+        onSelect: () => onNavigate('calendar'),
+      });
+    });
+
     return list;
   }, [
     folders,
     notes,
     tasks,
+    events,
     theme,
     vaultConfigured,
     vaultUnlocked,
@@ -210,6 +247,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenNote,
     onNewNote,
     onNewTask,
+    onNewEvent,
     onToggleTheme,
     onExportBackup,
     onLockVault,
