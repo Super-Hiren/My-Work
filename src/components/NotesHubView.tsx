@@ -45,18 +45,23 @@ function renderBodyWithLinks(text: string): React.ReactNode {
   const parts = text.split(urlRegex);
   return parts.map((part, idx) => {
     if (part.match(/^https?:\/\/[^\s]+$/)) {
+      const match = part.match(/^(https?:\/\/[^\s]+?)([.,;:!?)]+)$/);
+      const cleanUrl = match ? match[1] : part;
+      const trailing = match ? match[2] : '';
       return (
-        <a
-          key={idx}
-          href={part}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-0.5 accent-text underline underline-offset-2 break-all hover:opacity-80"
-        >
-          <span>{part}</span>
-          <ExternalLink className="w-3 h-3 inline shrink-0" />
-        </a>
+        <React.Fragment key={idx}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-0.5 accent-text underline underline-offset-2 break-all hover:opacity-80"
+          >
+            <span>{cleanUrl}</span>
+            <ExternalLink className="w-3 h-3 inline shrink-0" />
+          </a>
+          {trailing}
+        </React.Fragment>
       );
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;

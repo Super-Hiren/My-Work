@@ -201,6 +201,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       setFormError('Event date is required.');
       return;
     }
+    if (!formAllDay && !formStartTime && formEndTime) {
+      setFormError('Start time is required when an end time is specified.');
+      return;
+    }
     if (!formAllDay && formStartTime && formEndTime && formEndTime < formStartTime) {
       setFormError('End time must be after start time.');
       return;

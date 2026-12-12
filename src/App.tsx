@@ -99,10 +99,23 @@ export const App: React.FC = () => {
     []
   );
 
-  // Persist workspace safely
+  // Persist workspace safely and surface storage write errors
+  const storageErrorNotifiedRef = useRef(false);
   useEffect(() => {
-    saveWorkspaceData(workspace);
-  }, [workspace]);
+    const ok = saveWorkspaceData(workspace);
+    if (!ok) {
+      if (!storageErrorNotifiedRef.current) {
+        storageErrorNotifiedRef.current = true;
+        pushToast(
+          'error',
+          'Local Storage Save Failed',
+          'Your browser storage may be full or restricted. Export a JSON backup.'
+        );
+      }
+    } else {
+      storageErrorNotifiedRef.current = false;
+    }
+  }, [workspace, pushToast]);
 
   // Apply Light/Dark theme + Accent CSS variables
   useEffect(() => {
@@ -226,12 +239,13 @@ export const App: React.FC = () => {
         ...prev,
         folders: remaining,
         notes: prev.notes.map((n) => (n.folderId === folderId ? { ...n, folderId: fallbackId } : n)),
+        files: prev.files.map((f) => (f.folderId === folderId ? { ...f, folderId: null } : f)),
       };
     });
     if (selectedFolderId === folderId) {
       setSelectedFolderId('all');
     }
-    pushToast('info', 'Folder Deleted', 'Notes moved to remaining folder.');
+    pushToast('info', 'Folder Deleted', 'Notes moved and files unfiled safely.');
   };
 
   const handleSaveNote = (noteData: Omit<Note, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => {
@@ -764,7 +778,9 @@ export const App: React.FC = () => {
   // Vault cryptographic handlers
   const handleSetupVault = async (masterPassword: string) => {
     const record = await encryptVaultItems([], masterPassword);
-    saveEncryptedVault(record);
+    if (!saveEncryptedVault(record)) {
+      throw new Error('Unable to save encrypted vault to local storage.');
+    }
     setEncryptedVault(record);
     masterPasswordRef.current = masterPassword;
     setVaultItems([]);
@@ -787,7 +803,10 @@ export const App: React.FC = () => {
       return;
     }
     const record = await encryptVaultItems(items, masterPasswordRef.current);
-    saveEncryptedVault(record);
+    if (!saveEncryptedVault(record)) {
+      pushToast('error', 'Vault Save Failed', 'Could not write encrypted vault to local storage.');
+      return;
+    }
     setEncryptedVault(record);
     setVaultItems(items);
     pushToast('success', 'Vault Updated', 'Saved and re-encrypted locally.');
@@ -797,7 +816,9 @@ export const App: React.FC = () => {
     if (!encryptedVault) throw new Error('Vault is not initialized.');
     const items = await decryptVaultItems(encryptedVault, currentPassword);
     const updatedRecord = await encryptVaultItems(items, newPassword);
-    saveEncryptedVault(updatedRecord);
+    if (!saveEncryptedVault(updatedRecord)) {
+      throw new Error('Unable to save re-encrypted vault to local storage.');
+    }
     setEncryptedVault(updatedRecord);
     masterPasswordRef.current = newPassword;
     setVaultItems(items);
@@ -854,13 +875,19 @@ export const App: React.FC = () => {
     if (mode === 'merge') {
       setWorkspace((prev) => mergeWorkspaces(prev, payload.workspace));
       if (!encryptedVault && payload.encryptedVault) {
-        saveEncryptedVault(payload.encryptedVault);
+        if (!saveEncryptedVault(payload.encryptedVault)) {
+          pushToast('error', 'Vault Restore Failed', 'Could not save encrypted vault to local storage.');
+          return;
+        }
         setEncryptedVault(payload.encryptedVault);
       }
       pushToast('success', 'Backup Merged', 'Added missing items without overwriting recent work.');
     } else {
+      if (!saveEncryptedVault(payload.encryptedVault)) {
+        pushToast('error', 'Vault Restore Failed', 'Could not save encrypted vault to local storage.');
+        return;
+      }
       setWorkspace(payload.workspace);
-      saveEncryptedVault(payload.encryptedVault);
       setEncryptedVault(payload.encryptedVault);
       lockVault(true);
       pushToast('success', 'Workspace Restored', 'Replaced local workspace with backup.');
@@ -964,6 +991,11 @@ export const App: React.FC = () => {
               notes={workspace.notes}
               tasks={workspace.tasks}
               habits={workspace.habits}
+              events={workspace.events}
+              projects={workspace.projects}
+              transactions={workspace.transactions}
+              files={workspace.files}
+              focusStats={workspace.focusStats}
               vaultConfigured={encryptedVault !== null}
               vaultUnlocked={vaultUnlocked}
               onQuickDump={handleQuickDump}
@@ -974,6 +1006,22 @@ export const App: React.FC = () => {
                 setSelectedFolderId('all');
                 setHighlightedNoteId(noteId);
                 setActiveView('notes');
+              }}
+              onQuickCreateEvent={() => {
+                setActiveView('calendar');
+                setAutoOpenNewEvent(true);
+              }}
+              onQuickCreateTask={() => {
+                setActiveView('tasks');
+                setAutoFocusNewTask(true);
+              }}
+              onQuickCreateProject={() => {
+                setActiveView('projects');
+                setAutoOpenNewProject(true);
+              }}
+              onQuickCreateTransaction={() => {
+                setActiveView('finance');
+                setAutoOpenNewTransaction(true);
               }}
             />
           )}

@@ -271,7 +271,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setBudgetModalOpen(false);
   };
 
-  const categoryChoices = txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const baseCategoryChoices = txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const categoryChoices =
+    txCategory && !baseCategoryChoices.includes(txCategory)
+      ? [txCategory, ...baseCategoryChoices]
+      : baseCategoryChoices;
 
   // Donut SVG geometry
   const donutRadius = 46;
@@ -890,7 +894,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </label>
               <select
                 id="tx-category"
-                value={categoryChoices.includes(txCategory) ? txCategory : 'Other'}
+                value={txCategory}
                 onChange={(e) => setTxCategory(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
               >

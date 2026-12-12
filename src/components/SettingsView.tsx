@@ -59,8 +59,28 @@ const WIDGET_LABELS: { key: keyof OverviewWidgetSettings; label: string; desc: s
   },
   {
     key: 'todayHabits',
-    label: "Today's Habit Check-in Strip",
-    desc: 'Quick daily habit toggles with live streak badges',
+    label: "Today's Habit Check-in & Focus",
+    desc: 'Daily habit toggles, streak badges, and focus session stats',
+  },
+  {
+    key: 'todaySchedule',
+    label: "Today's Schedule & Upcoming Events",
+    desc: 'Calendar events scheduled for today and the next 7 days',
+  },
+  {
+    key: 'activeProjects',
+    label: 'Active Projects & Progress',
+    desc: 'Active project cards with milestone progress bars',
+  },
+  {
+    key: 'financeSnapshot',
+    label: 'Monthly Finance Summary',
+    desc: 'Current month income, expenses, and net balance',
+  },
+  {
+    key: 'recentFiles',
+    label: 'Recent Files',
+    desc: 'Recently uploaded local files from IndexedDB',
   },
 ];
 

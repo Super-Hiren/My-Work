@@ -29,6 +29,7 @@ export interface OverviewWidgetSettings {
   todaySchedule?: boolean;
   activeProjects?: boolean;
   financeSnapshot?: boolean;
+  recentFiles?: boolean;
 }
 
 export interface WorkspaceSettings {
