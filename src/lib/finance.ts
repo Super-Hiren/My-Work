@@ -1,4 +1,9 @@
-import type { FinanceBudget, FinanceTransaction } from '../types/workspace';
+import type {
+  FinanceBudget,
+  FinanceOpeningBalances,
+  FinanceTransaction,
+  PaymentMode,
+} from '../types/workspace';
 import { getTodayKey } from './storage';
 
 export const INCOME_CATEGORIES = [
@@ -81,6 +86,42 @@ export function getTransactionNotes(tx: FinanceTransaction): string {
   return '';
 }
 
+export function getTransactionPaymentMode(tx: FinanceTransaction): PaymentMode {
+  return tx.paymentMode === 'cash' ? 'cash' : 'online';
+}
+
+export function normalizeOpeningBalances(
+  balances?: Partial<FinanceOpeningBalances> | null
+): FinanceOpeningBalances {
+  return {
+    online:
+      typeof balances?.online === 'number' && Number.isFinite(balances.online)
+        ? balances.online
+        : 0,
+    cash:
+      typeof balances?.cash === 'number' && Number.isFinite(balances.cash)
+        ? balances.cash
+        : 0,
+  };
+}
+
+export function filterTransactionsByDateRange(
+  transactions: FinanceTransaction[],
+  fromDate: string,
+  toDate: string
+): FinanceTransaction[] {
+  return [...transactions]
+    .filter((tx) => {
+      if (fromDate && tx.date < fromDate) return false;
+      if (toDate && tx.date > toDate) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+}
+
 export function getMonthlyTransactions(
   transactions: FinanceTransaction[],
   monthKey: string
@@ -99,6 +140,119 @@ export interface MonthlyFinanceSummary {
   balance: number;
   savings: number;
   savingsRate: number;
+}
+
+export interface WalletBalancesSummary extends MonthlyFinanceSummary {
+  openingOnline: number;
+  openingCash: number;
+  onlineIncome: number;
+  onlineExpenses: number;
+  onlineBalance: number;
+  cashIncome: number;
+  cashExpenses: number;
+  cashBalance: number;
+  totalBalance: number;
+  incomeCount: number;
+  expenseCount: number;
+}
+
+export function calculateSummaryFromList(
+  transactions: FinanceTransaction[]
+): MonthlyFinanceSummary & {
+  onlineIncome: number;
+  onlineExpenses: number;
+  cashIncome: number;
+  cashExpenses: number;
+  incomeCount: number;
+  expenseCount: number;
+} {
+  let totalIncome = 0;
+  let totalExpenses = 0;
+  let onlineIncome = 0;
+  let onlineExpenses = 0;
+  let cashIncome = 0;
+  let cashExpenses = 0;
+  let incomeCount = 0;
+  let expenseCount = 0;
+
+  for (const tx of transactions) {
+    const amt = Number.isFinite(tx.amount) ? Math.max(0, tx.amount) : 0;
+    const mode = getTransactionPaymentMode(tx);
+    if (tx.type === 'income') {
+      totalIncome += amt;
+      incomeCount += 1;
+      if (mode === 'cash') cashIncome += amt;
+      else onlineIncome += amt;
+    } else {
+      totalExpenses += amt;
+      expenseCount += 1;
+      if (mode === 'cash') cashExpenses += amt;
+      else onlineExpenses += amt;
+    }
+  }
+
+  const balance = totalIncome - totalExpenses;
+  const savings = Math.max(0, balance);
+  const savingsRate = totalIncome > 0 ? Math.round((balance / totalIncome) * 100) : 0;
+
+  return {
+    totalIncome,
+    totalExpenses,
+    balance,
+    savings,
+    savingsRate,
+    onlineIncome,
+    onlineExpenses,
+    cashIncome,
+    cashExpenses,
+    incomeCount,
+    expenseCount,
+  };
+}
+
+export function calculateWalletBalances(
+  transactions: FinanceTransaction[],
+  openingBalances?: Partial<FinanceOpeningBalances> | null
+): WalletBalancesSummary {
+  const opening = normalizeOpeningBalances(openingBalances);
+  const stats = calculateSummaryFromList(transactions);
+  const onlineBalance = opening.online + stats.onlineIncome - stats.onlineExpenses;
+  const cashBalance = opening.cash + stats.cashIncome - stats.cashExpenses;
+  const totalBalance = onlineBalance + cashBalance;
+
+  return {
+    ...stats,
+    openingOnline: opening.online,
+    openingCash: opening.cash,
+    onlineBalance,
+    cashBalance,
+    totalBalance,
+  };
+}
+
+export function calculateSpendingByCategoryForList(
+  transactions: FinanceTransaction[]
+): CategorySpendingSlice[] {
+  const totals = new Map<string, number>();
+  let grandTotal = 0;
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense') continue;
+    const amt = Number.isFinite(tx.amount) ? Math.max(0, tx.amount) : 0;
+    if (amt <= 0) continue;
+    const cat = tx.category || 'Other';
+    totals.set(cat, (totals.get(cat) ?? 0) + amt);
+    grandTotal += amt;
+  }
+
+  return Array.from(totals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([category, amount], idx) => ({
+      category,
+      amount,
+      percent: grandTotal > 0 ? Math.round((amount / grandTotal) * 100) : 0,
+      color: CATEGORY_CHART_COLORS[idx % CATEGORY_CHART_COLORS.length],
+    }));
 }
 
 export function calculateMonthlySummary(
@@ -246,7 +400,7 @@ function escapeCsvCell(value: string): string {
 }
 
 export function transactionsToCsv(transactions: FinanceTransaction[]): string {
-  const headers = ['Date', 'Title', 'Type', 'Category', 'Amount', 'Notes'];
+  const headers = ['Date', 'Title', 'Type', 'Category', 'Amount', 'Account', 'Notes'];
   const rows = [...transactions]
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((tx) =>
@@ -256,6 +410,7 @@ export function transactionsToCsv(transactions: FinanceTransaction[]): string {
         escapeCsvCell(tx.type),
         escapeCsvCell(tx.category),
         escapeCsvCell(String(tx.amount)),
+        escapeCsvCell(getTransactionPaymentMode(tx) === 'cash' ? 'Cash' : 'Online / Bank'),
         escapeCsvCell(getTransactionNotes(tx)),
       ].join(',')
     );

@@ -5,7 +5,9 @@ import {
   calculateIncomeVsExpenseSeries,
   calculateMonthlySummary,
   calculateSpendingByCategory,
+  calculateWalletBalances,
   evaluateCategoryBudgets,
+  filterTransactionsByDateRange,
   getMonthKey,
   transactionsToCsv,
 } from '../finance';
@@ -120,8 +122,8 @@ describe('Finance Calculations, Budgets & CSV', () => {
       }),
     ];
     const csv = transactionsToCsv(txs);
-    expect(csv).toContain('Date,Title,Type,Category,Amount,Notes');
-    expect(csv).toContain('2026-12-11,"Dinner, ""Bistro""",expense,Food,42.5,With team');
+    expect(csv).toContain('Date,Title,Type,Category,Amount,Account,Notes');
+    expect(csv).toContain('2026-12-11,"Dinner, ""Bistro""",expense,Food,42.5,Online / Bank,With team');
 
     const ws = createStarterWorkspaceData();
     ws.transactions.push(txs[0]);
@@ -140,6 +142,23 @@ describe('Finance Calculations, Budgets & CSV', () => {
     expect(reloaded.budgets).toHaveLength(1);
     expect(reloaded.budgets[0].monthlyLimit).toBe(600);
   });
+
+  it('computes live Bank/Online + Cash wallet balances across all dates and filters by date range', () => {
+    const txs = [
+      makeTx({ id: 't1', type: 'income', paymentMode: 'online', amount: 10000, date: '2026-11-10' }),
+      makeTx({ id: 't2', type: 'expense', paymentMode: 'online', amount: 2500, date: '2026-12-02' }),
+      makeTx({ id: 't3', type: 'income', paymentMode: 'cash', amount: 2000, date: '2026-12-05' }),
+      makeTx({ id: 't4', type: 'expense', paymentMode: 'cash', amount: 600, date: '2026-12-20' }),
+    ];
+
+    const wallet = calculateWalletBalances(txs, { online: 5000, cash: 1000 });
+    expect(wallet.onlineBalance).toBe(12500); // 5000 + 10000 - 2500
+    expect(wallet.cashBalance).toBe(2400); // 1000 + 2000 - 600
+    expect(wallet.totalBalance).toBe(14900);
+
+    const range = filterTransactionsByDateRange(txs, '2026-12-01', '2026-12-10');
+    expect(range.map((t) => t.id)).toEqual(['t3', 't2']);
+  });
 });
 
 describe('FinanceView UI', () => {
@@ -157,30 +176,22 @@ describe('FinanceView UI', () => {
 
     const onSaveTransaction = vi.fn();
     const onDeleteTransaction = vi.fn();
-    const onSaveBudget = vi.fn();
-    const onDeleteBudget = vi.fn();
     const onChangeCurrency = vi.fn();
 
     const transactions: FinanceTransaction[] = [
       makeTx({ id: 'tx_inc', type: 'income', amount: 3000, category: 'Salary', title: 'Paycheck', date: txDate }),
       makeTx({ id: 'tx_exp', type: 'expense', amount: 450, category: 'Food', title: 'Market', date: txDate }),
     ];
-    const budgets: FinanceBudget[] = [
-      { id: 'bd_1', category: 'Food', monthlyLimit: 600, month: monthKey, createdAt: '2026-12-01' },
-    ];
 
     await act(async () => {
       root.render(
         React.createElement(FinanceView, {
           transactions,
-          budgets,
           currency: '$',
           autoOpenNewTransaction: false,
           onConsumeAutoOpenNewTransaction: vi.fn(),
           onSaveTransaction,
           onDeleteTransaction,
-          onSaveBudget,
-          onDeleteBudget,
           onChangeCurrency,
         })
       );
@@ -236,32 +247,11 @@ describe('FinanceView UI', () => {
       title: 'Coffee',
       amount: 12.5,
       type: 'expense',
+      paymentMode: 'online',
     });
 
-    // Set Budget modal
-    const setBudgetBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Set Budget')
-    );
-    await act(async () => {
-      setBudgetBtn!.click();
-    });
-
-    const limitInput = container.querySelector('#budget-limit') as HTMLInputElement;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(limitInput, '800');
-      limitInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    await act(async () => {
-      limitInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-    expect(onSaveBudget).toHaveBeenCalledTimes(1);
-    expect(onSaveBudget.mock.calls[0][0]).toMatchObject({
-      category: 'Food',
-      monthlyLimit: 800,
-      month: monthKey,
-    });
+    // Budget button should be removed
+    expect(container.textContent).not.toContain('Set Budget');
 
     // Delete first transaction
     const deleteTxBtn = container.querySelector('button[title="Delete transaction"]') as HTMLButtonElement;
@@ -275,6 +265,79 @@ describe('FinanceView UI', () => {
       confirmDeleteBtn!.click();
     });
     expect(onDeleteTransaction).toHaveBeenCalledWith('tx_inc');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('shows all-time balances across months by default and supports Date Range & Cash/Online filters', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const transactions: FinanceTransaction[] = [
+      makeTx({ id: 'tx_nov', type: 'income', paymentMode: 'online', amount: 8000, title: 'Nov Salary', date: '2026-11-28' }),
+      makeTx({ id: 'tx_dec_cash', type: 'expense', paymentMode: 'cash', amount: 500, title: 'Cash Groceries', date: '2026-12-10' }),
+    ];
+
+    await act(async () => {
+      root.render(
+        React.createElement(FinanceView, {
+          transactions,
+          currency: '₹',
+          openingBalances: { online: 2000, cash: 1000 },
+          autoOpenNewTransaction: false,
+          onConsumeAutoOpenNewTransaction: vi.fn(),
+          onSaveTransaction: vi.fn(),
+          onDeleteTransaction: vi.fn(),
+          onChangeCurrency: vi.fn(),
+          onSaveOpeningBalances: vi.fn(),
+        })
+      );
+    });
+
+    // All Time by default -> both Nov & Dec transactions visible + live balances
+    expect(container.textContent).toContain('Nov Salary');
+    expect(container.textContent).toContain('Cash Groceries');
+    expect(container.textContent).toContain('₹10,000'); // online: 2000 + 8000
+    expect(container.textContent).toContain('₹500'); // cash: 1000 - 500
+    expect(container.textContent).toContain('₹10,500'); // total
+
+    // Filter to Cash account only
+    const cashBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Cash'
+    );
+    await act(async () => {
+      cashBtn!.click();
+    });
+    expect(container.textContent).toContain('Cash Groceries');
+    expect(container.textContent).not.toContain('Nov Salary');
+
+    // Back to All Accounts, then switch to Date Range filter
+    const allAccBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'All Accounts'
+    );
+    await act(async () => {
+      allAccBtn!.click();
+    });
+    const dateRangeBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Date Range'
+    );
+    await act(async () => {
+      dateRangeBtn!.click();
+    });
+    const fromInput = container.querySelector('input[aria-label="From date"]') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(fromInput, '2026-12-01');
+      fromInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Cash Groceries');
+    expect(container.textContent).not.toContain('Nov Salary');
+    // Live wallet balances STILL show full ₹10,500 total across all dates!
+    expect(container.textContent).toContain('₹10,500');
 
     await act(async () => {
       root.unmount();

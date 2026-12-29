@@ -3,12 +3,11 @@ import {
   Search,
   Home,
   BookOpen,
-  Calendar as CalendarIcon,
   CheckSquare,
-  FolderKanban,
   FolderOpen,
-  BarChart3,
   Sparkles,
+  TrendingUp,
+  Newspaper,
   Wallet,
   Shield,
   Settings,
@@ -24,11 +23,9 @@ import {
 import type {
   AiConversation,
   AppView,
-  CalendarEvent,
   FileMetadata,
   Folder,
   Note,
-  Project,
   Task,
   ThemeMode,
 } from '../types/workspace';
@@ -41,8 +38,6 @@ interface CommandItem {
     | 'Folders'
     | 'Notes'
     | 'Tasks'
-    | 'Calendar'
-    | 'Projects'
     | 'Files'
     | 'AI';
   label: string;
@@ -57,8 +52,6 @@ interface CommandPaletteProps {
   notes: Note[];
   folders: Folder[];
   tasks: Task[];
-  events?: CalendarEvent[];
-  projects?: Project[];
   files?: FileMetadata[];
   aiConversations?: AiConversation[];
   theme: ThemeMode;
@@ -69,9 +62,8 @@ interface CommandPaletteProps {
   onOpenNote: (noteId: string) => void;
   onNewNote: () => void;
   onNewTask: () => void;
-  onNewEvent?: () => void;
-  onNewProject?: () => void;
   onNewTransaction?: () => void;
+  onOpenMarketNews?: () => void;
   onNewAiConversation?: () => void;
   onToggleTheme: () => void;
   onExportBackup: () => void;
@@ -84,8 +76,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   notes,
   folders,
   tasks,
-  events = [],
-  projects = [],
   files = [],
   aiConversations = [],
   theme,
@@ -96,9 +86,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenNote,
   onNewNote,
   onNewTask,
-  onNewEvent,
-  onNewProject,
   onNewTransaction,
+  onOpenMarketNews,
   onNewAiConversation,
   onToggleTheme,
   onExportBackup,
@@ -128,22 +117,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onSelect: () => onNavigate('overview'),
       },
       {
-        id: 'nav-calendar',
-        group: 'Navigation',
-        label: 'Go to Calendar',
-        subtitle: 'Month, Week, and Agenda schedule',
-        icon: <CalendarIcon className="w-4 h-4" />,
-        onSelect: () => onNavigate('calendar'),
-      },
-      {
-        id: 'nav-projects',
-        group: 'Navigation',
-        label: 'Go to Projects',
-        subtitle: 'Active, paused, and completed projects',
-        icon: <FolderKanban className="w-4 h-4" />,
-        onSelect: () => onNavigate('projects'),
-      },
-      {
         id: 'nav-finance',
         group: 'Navigation',
         label: 'Go to Finance Tracker',
@@ -152,20 +125,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onSelect: () => onNavigate('finance'),
       },
       {
+        id: 'nav-markets',
+        group: 'Navigation',
+        label: 'Go to Markets & News',
+        subtitle: 'Live Global & Indian stocks, charts, and market news',
+        icon: <TrendingUp className="w-4 h-4" />,
+        onSelect: () => onNavigate('markets'),
+      },
+      {
         id: 'nav-files',
         group: 'Navigation',
         label: 'Go to Files Manager',
-        subtitle: 'Local IndexedDB file locker & preview',
+        subtitle: 'Local device file locker & preview',
         icon: <FolderOpen className="w-4 h-4" />,
         onSelect: () => onNavigate('files'),
-      },
-      {
-        id: 'nav-analytics',
-        group: 'Navigation',
-        label: 'Go to Analytics Dashboard',
-        subtitle: 'Tasks, habits, focus heatmap, and cashflow insights',
-        icon: <BarChart3 className="w-4 h-4" />,
-        onSelect: () => onNavigate('analytics'),
       },
       {
         id: 'nav-ai',
@@ -186,8 +159,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-tasks',
         group: 'Navigation',
-        label: 'Go to Tasks, Habits & Focus',
-        subtitle: 'To-dos, 7-day habits, and Pomodoro',
+        label: 'Go to Tasks',
+        subtitle: 'To-dos, priorities, and due dates',
         icon: <CheckSquare className="w-4 h-4" />,
         onSelect: () => onNavigate('tasks'),
       },
@@ -219,34 +192,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'act-new-task',
         group: 'Quick Actions',
         label: 'Create New Task',
-        subtitle: 'Jump to Tasks & Focus',
+        subtitle: 'Jump to Tasks',
         icon: <Plus className="w-4 h-4" />,
         onSelect: onNewTask,
       },
-      ...(onNewEvent
-        ? [
-            {
-              id: 'act-new-event',
-              group: 'Quick Actions' as const,
-              label: 'Create Calendar Event',
-              subtitle: 'Schedule a meeting, deadline, or reminder',
-              icon: <CalendarIcon className="w-4 h-4" />,
-              onSelect: onNewEvent,
-            },
-          ]
-        : []),
-      ...(onNewProject
-        ? [
-            {
-              id: 'act-new-project',
-              group: 'Quick Actions' as const,
-              label: 'Create New Project',
-              subtitle: 'Start a project with milestones',
-              icon: <FolderKanban className="w-4 h-4" />,
-              onSelect: onNewProject,
-            },
-          ]
-        : []),
       ...(onNewTransaction
         ? [
             {
@@ -256,6 +205,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               subtitle: 'Add a transaction in Finance Tracker',
               icon: <Wallet className="w-4 h-4" />,
               onSelect: onNewTransaction,
+            },
+          ]
+        : []),
+      ...(onOpenMarketNews
+        ? [
+            {
+              id: 'act-market-news',
+              group: 'Quick Actions' as const,
+              label: 'Open Stock Market News',
+              subtitle: 'Jump to live equity & stock market headlines',
+              icon: <Newspaper className="w-4 h-4" />,
+              onSelect: onOpenMarketNews,
             },
           ]
         : []),
@@ -334,28 +295,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     });
 
-    events.forEach((ev) => {
-      list.push({
-        id: `event-${ev.id}`,
-        group: 'Calendar',
-        label: ev.title,
-        subtitle: `${ev.date}${!ev.allDay && ev.startTime ? ` • ${ev.startTime}` : ' • All day'} • ${ev.category}`,
-        icon: <CalendarIcon className="w-4 h-4" />,
-        onSelect: () => onNavigate('calendar'),
-      });
-    });
-
-    projects.forEach((proj) => {
-      list.push({
-        id: `project-${proj.id}`,
-        group: 'Projects',
-        label: `${proj.emoji} ${proj.name}`,
-        subtitle: `${proj.status} • ${proj.milestones.length} milestones`,
-        icon: <FolderKanban className="w-4 h-4" />,
-        onSelect: () => onNavigate('projects'),
-      });
-    });
-
     files.forEach((file) => {
       list.push({
         id: `file-${file.id}`,
@@ -383,8 +322,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     folders,
     notes,
     tasks,
-    events,
-    projects,
     files,
     aiConversations,
     theme,
@@ -395,9 +332,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenNote,
     onNewNote,
     onNewTask,
-    onNewEvent,
-    onNewProject,
     onNewTransaction,
+    onOpenMarketNews,
     onNewAiConversation,
     onToggleTheme,
     onExportBackup,

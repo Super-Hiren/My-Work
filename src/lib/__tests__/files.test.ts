@@ -223,7 +223,7 @@ describe('FilesView UI & Error Handling', () => {
     await act(async () => {
       (previewBtns[2] as HTMLButtonElement).click();
     });
-    expect(container.textContent).toContain('File content could not be found in IndexedDB storage.');
+    expect(container.textContent).toContain('File content could not be found in local device storage.');
     const closeMissingBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Close'
     );
@@ -239,7 +239,7 @@ describe('FilesView UI & Error Handling', () => {
     expect(onNotify).toHaveBeenCalledWith(
       'error',
       'Missing File Data',
-      '"lost.pdf" could not be found in IndexedDB storage.'
+      '"lost.pdf" could not be found in local storage.'
     );
 
     // Rename file
@@ -339,7 +339,7 @@ describe('FilesView UI & Error Handling', () => {
     expect(onNotify).toHaveBeenCalledWith(
       'error',
       'Some Uploads Failed',
-      '1 file(s) could not be saved to IndexedDB storage.'
+      '1 file(s) could not be saved locally.'
     );
 
     await act(async () => {

@@ -18,9 +18,9 @@ import { AiView } from '../../components/AiView';
 import type { AiConversation } from '../../types/workspace';
 
 describe('AI Conversation Helpers & Persistence', () => {
-  it('provides suggested prompts for Notes, Tasks, Projects, Calendar, and Finance', () => {
+  it('provides suggested prompts for Notes, Tasks, and Finance', () => {
     const areas = SUGGESTED_PROMPTS.map((p) => p.area);
-    expect(areas).toEqual(['Notes', 'Tasks', 'Projects', 'Calendar', 'Finance']);
+    expect(areas).toEqual(['Notes', 'Tasks', 'Finance']);
   });
 
   it('creates, titles, sorts, and persists user + assistant messages with sources in localStorage', () => {

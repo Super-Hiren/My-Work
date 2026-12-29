@@ -90,12 +90,9 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
 
     const onQuickDump = vi.fn();
     const onToggleTask = vi.fn();
-    const onToggleHabitToday = vi.fn();
     const onNavigate = vi.fn();
     const onOpenNote = vi.fn();
-    const onQuickCreateEvent = vi.fn();
     const onQuickCreateTask = vi.fn();
-    const onQuickCreateProject = vi.fn();
     const onQuickCreateTransaction = vi.fn();
 
     await act(async () => {
@@ -105,39 +102,31 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
           folders: ws.folders,
           notes: ws.notes,
           tasks: ws.tasks,
-          habits: ws.habits,
-          events: ws.events,
-          projects: ws.projects,
           transactions: ws.transactions,
           files: ws.files,
-          focusStats: ws.focusStats,
           vaultConfigured: true,
           vaultUnlocked: false,
           onQuickDump,
           onToggleTask,
-          onToggleHabitToday,
           onNavigate,
           onOpenNote,
-          onQuickCreateEvent,
           onQuickCreateTask,
-          onQuickCreateProject,
           onQuickCreateTransaction,
         })
       );
     });
 
-    // Greeting, Brain Dump & Unified Data
+    // Greeting, Brain Dump & remaining Unified Data
     expect(container.textContent).toContain('Hiren');
-    expect(container.textContent).toContain('Team Standup');
-    expect(container.textContent).toContain('Personal OS Upgrade');
-    expect(container.textContent).toContain('50% (1/2)');
+    expect(container.textContent).not.toContain('Team Standup');
+    expect(container.textContent).not.toContain('Personal OS Upgrade');
+    expect(container.textContent).not.toContain('Habits & Focus');
     expect(container.textContent).toContain('$4,000');
     expect(container.textContent).toContain('$1,000');
     expect(container.textContent).toContain('$3,000');
     expect(container.textContent).toContain('architecture.pdf');
     expect(container.textContent).toContain('2 KB');
     expect(container.textContent).toContain('Welcome to MySpace OS');
-    expect(container.textContent).toContain('2 focus session(s) • 50m today');
 
     // Quick Actions
     const clickByText = async (text: string) => {
@@ -150,29 +139,19 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
       });
     };
 
-    await clickByText('New Event');
-    expect(onQuickCreateEvent).toHaveBeenCalledTimes(1);
-
     await clickByText('New Task');
     expect(onQuickCreateTask).toHaveBeenCalledTimes(1);
-
-    await clickByText('New Project');
-    expect(onQuickCreateProject).toHaveBeenCalledTimes(1);
 
     await clickByText('Log Transaction');
     expect(onQuickCreateTransaction).toHaveBeenCalledTimes(1);
 
     // Module Navigation Links
-    await clickByText('Open Calendar');
     await clickByText('Open Finance');
-    await clickByText('All Projects');
     await clickByText('All Tasks');
     await clickByText('Open Hub');
     await clickByText('Open Files');
 
-    expect(onNavigate).toHaveBeenCalledWith('calendar');
     expect(onNavigate).toHaveBeenCalledWith('finance');
-    expect(onNavigate).toHaveBeenCalledWith('projects');
     expect(onNavigate).toHaveBeenCalledWith('tasks');
     expect(onNavigate).toHaveBeenCalledWith('notes');
     expect(onNavigate).toHaveBeenCalledWith('files');
@@ -215,30 +194,24 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
           folders: ws.folders,
           notes: [],
           tasks: [],
-          habits: [],
-          events: [],
-          projects: [],
           transactions: [],
           files: [],
-          focusStats: { date: getTodayKey(), completedCount: 0 },
           vaultConfigured: false,
           vaultUnlocked: false,
           onQuickDump: vi.fn(),
           onToggleTask: vi.fn(),
-          onToggleHabitToday: vi.fn(),
           onNavigate: vi.fn(),
           onOpenNote: vi.fn(),
         })
       );
     });
 
-    expect(container.textContent).toContain('No calendar events scheduled');
-    expect(container.textContent).toContain('No active projects yet');
     expect(container.textContent).toContain('No files uploaded yet');
+    expect(container.textContent).not.toContain('No calendar events scheduled');
+    expect(container.textContent).not.toContain('No active projects yet');
 
-    // Turn off Finance and Projects widgets -> hidden from DOM
+    // Turn off Finance widget -> hidden from DOM
     ws.settings.overviewWidgets.financeSnapshot = false;
-    ws.settings.overviewWidgets.activeProjects = false;
 
     await act(async () => {
       root.render(
@@ -247,16 +220,12 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
           folders: ws.folders,
           notes: [],
           tasks: [],
-          habits: [],
-          events: [],
-          projects: [],
           transactions: [],
           files: [],
           vaultConfigured: false,
           vaultUnlocked: false,
           onQuickDump: vi.fn(),
           onToggleTask: vi.fn(),
-          onToggleHabitToday: vi.fn(),
           onNavigate: vi.fn(),
           onOpenNote: vi.fn(),
         })
@@ -264,7 +233,6 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
     });
 
     expect(container.textContent).not.toContain('Monthly Finance Summary');
-    expect(container.textContent).not.toContain('Active Projects');
 
     // Turn off all widgets -> shows Customize Overview empty state
     Object.keys(ws.settings.overviewWidgets).forEach((k) => {
@@ -279,12 +247,10 @@ describe('OverviewView Unified Personal OS Dashboard', () => {
           folders: ws.folders,
           notes: [],
           tasks: [],
-          habits: [],
           vaultConfigured: false,
           vaultUnlocked: false,
           onQuickDump: vi.fn(),
           onToggleTask: vi.fn(),
-          onToggleHabitToday: vi.fn(),
           onNavigate,
           onOpenNote: vi.fn(),
         })

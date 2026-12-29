@@ -7,7 +7,9 @@ import {
   File as FileIcon,
   FileImage,
   FileText,
+  FolderCheck,
   FolderInput,
+  FolderPlus,
   HardDrive,
   Search,
   Trash2,
@@ -16,6 +18,19 @@ import {
 import type { FileMetadata, Folder } from '../types/workspace';
 import { createId } from '../lib/storage';
 import type { StorageEstimateInfo } from '../lib/filesDb';
+import {
+  clearSavedDirectoryHandle,
+  deleteFileFromLocalDirectory,
+  isDirectoryPickerSupported,
+  loadSavedDirectoryHandle,
+  pickLocalDirectory,
+  queryDirectoryPermission,
+  readBlobFromLocalDirectory,
+  requestDirectoryPermission,
+  writeBlobToLocalDirectory,
+  type DirectoryPermissionState,
+  type ExtendedDirectoryHandle,
+} from '../lib/localFolderDb';
 import {
   calculateTotalFilesSize,
   defaultFileBlobStore,
@@ -90,7 +105,68 @@ export const FilesView: React.FC<FilesViewProps> = ({
   // Delete Confirmation Modal state
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<FileMetadata | null>(null);
 
+  // Local PC Folder state (File System Access API — Chrome / Edge; zero cloud sync)
+  const dirPickerSupported = isDirectoryPickerSupported();
+  const [dirHandle, setDirHandle] = useState<ExtendedDirectoryHandle | null>(null);
+  const [dirPermission, setDirPermission] = useState<DirectoryPermissionState>('prompt');
+
   const idbAvailable = blobStore.isAvailable();
+
+  useEffect(() => {
+    let active = true;
+    loadSavedDirectoryHandle().then(async (saved) => {
+      if (!active || !saved) return;
+      const perm = await queryDirectoryPermission(saved);
+      if (!active) return;
+      setDirHandle(saved);
+      setDirPermission(perm);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleChoosePcFolder = async () => {
+    try {
+      const picked = await pickLocalDirectory();
+      if (!picked) return;
+      setDirHandle(picked);
+      setDirPermission('granted');
+      onNotify(
+        'success',
+        'PC Folder Connected',
+        `New uploads will save directly into "${picked.name}" on your device.`
+      );
+    } catch (err) {
+      // User cancelled picker — ignore AbortError silently
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      onNotify(
+        'error',
+        'Could Not Open Folder',
+        err instanceof Error ? err.message : 'Folder access was denied.'
+      );
+    }
+  };
+
+  const handleReconnectFolder = async () => {
+    if (!dirHandle) return;
+    const perm = await requestDirectoryPermission(dirHandle);
+    setDirPermission(perm);
+    if (perm === 'granted') {
+      onNotify('success', 'Folder Reconnected', `Connected to "${dirHandle.name}".`);
+    } else {
+      onNotify('error', 'Permission Denied', 'Allow read/write access to use your PC folder.');
+    }
+  };
+
+  const handleDisconnectFolder = async () => {
+    await clearSavedDirectoryHandle();
+    setDirHandle(null);
+    setDirPermission('prompt');
+    onNotify('info', 'Switched to Browser Storage', 'New uploads will use local IndexedDB.');
+  };
+
+  const usingPcFolder = Boolean(dirHandle && dirPermission === 'granted');
 
   useEffect(() => {
     let active = true;
@@ -130,11 +206,11 @@ export const FilesView: React.FC<FilesViewProps> = ({
     const fileArray = Array.from(incoming);
     if (fileArray.length === 0) return;
 
-    if (!blobStore.isAvailable()) {
+    if (!usingPcFolder && !blobStore.isAvailable()) {
       onNotify(
         'error',
-        'IndexedDB Unavailable',
-        'Local file storage is not available in this browser.'
+        'Storage Unavailable',
+        'Choose a PC folder or use a browser with IndexedDB support.'
       );
       return;
     }
@@ -148,12 +224,38 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
     for (const file of fileArray) {
       const id = createId('file');
+      const now = new Date().toISOString();
+
+      if (usingPcFolder && dirHandle) {
+        try {
+          const localFileName = await writeBlobToLocalDirectory(
+            dirHandle,
+            file.name || 'untitled',
+            file
+          );
+          savedMetadata.push({
+            id,
+            name: file.name || 'untitled',
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size,
+            folderId: targetFolder,
+            tags: [],
+            storageBackend: 'local-folder',
+            localFileName,
+            createdAt: now,
+            updatedAt: now,
+          });
+        } catch {
+          failedCount += 1;
+        }
+        continue;
+      }
+
       const ok = await blobStore.putBlob(id, file);
       if (!ok) {
         failedCount += 1;
         continue;
       }
-      const now = new Date().toISOString();
       savedMetadata.push({
         id,
         name: file.name || 'untitled',
@@ -161,6 +263,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
         size: file.size,
         folderId: targetFolder,
         tags: [],
+        storageBackend: 'indexeddb',
         createdAt: now,
         updatedAt: now,
       });
@@ -173,7 +276,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
       onNotify(
         'success',
         savedMetadata.length === 1 ? 'File Uploaded' : `${savedMetadata.length} Files Uploaded`,
-        'Stored locally in IndexedDB.'
+        usingPcFolder && dirHandle
+          ? `Saved directly inside PC folder "${dirHandle.name}" (not synced).`
+          : 'Stored locally on this device (not synced).'
       );
     }
 
@@ -181,7 +286,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
       onNotify(
         'error',
         'Some Uploads Failed',
-        `${failedCount} file(s) could not be saved to IndexedDB storage.`
+        `${failedCount} file(s) could not be saved locally.`
       );
     }
   };
@@ -202,6 +307,16 @@ export const FilesView: React.FC<FilesViewProps> = ({
     setPreview(null);
   };
 
+  const readStoredBlob = async (file: FileMetadata): Promise<Blob | null> => {
+    if (file.storageBackend === 'local-folder' && file.localFileName) {
+      if (!dirHandle || dirPermission !== 'granted') {
+        return null;
+      }
+      return readBlobFromLocalDirectory(dirHandle, file.localFileName);
+    }
+    return blobStore.getBlob(file.id);
+  };
+
   const handleOpenPreview = async (file: FileMetadata) => {
     const category = getFileCategory(file.mimeType, file.name);
     setPreview({
@@ -213,14 +328,19 @@ export const FilesView: React.FC<FilesViewProps> = ({
       loading: true,
     });
 
-    const blob = await blobStore.getBlob(file.id);
+    const blob = await readStoredBlob(file);
     if (!blob) {
       setPreview({
         file,
         category,
         objectUrl: null,
         textContent: null,
-        error: 'File content could not be found in IndexedDB storage.',
+        error:
+          file.storageBackend === 'local-folder'
+            ? dirHandle && dirPermission !== 'granted'
+              ? `Click "Reconnect ${dirHandle.name}" above to allow access to your PC folder.`
+              : 'File could not be found in your selected PC folder.'
+            : 'File content could not be found in local device storage.',
         loading: false,
       });
       return;
@@ -276,12 +396,14 @@ export const FilesView: React.FC<FilesViewProps> = ({
   };
 
   const handleDownloadFile = async (file: FileMetadata) => {
-    const blob = await blobStore.getBlob(file.id);
+    const blob = await readStoredBlob(file);
     if (!blob) {
       onNotify(
         'error',
         'Missing File Data',
-        `"${file.name}" could not be found in IndexedDB storage.`
+        file.storageBackend === 'local-folder'
+          ? `Could not access "${file.name}" — reconnect your PC folder first.`
+          : `"${file.name}" could not be found in local storage.`
       );
       return;
     }
@@ -308,13 +430,26 @@ export const FilesView: React.FC<FilesViewProps> = ({
     if (!confirmDeleteFile) return;
     const target = confirmDeleteFile;
     setConfirmDeleteFile(null);
-    const deletedBlob = await blobStore.deleteBlob(target.id);
-    if (!deletedBlob) {
-      onNotify(
-        'error',
-        'Storage Warning',
-        `Removed "${target.name}" from list, but IndexedDB cleanup reported an error.`
-      );
+    if (target.storageBackend === 'local-folder' && target.localFileName) {
+      if (dirHandle && dirPermission === 'granted') {
+        const deleted = await deleteFileFromLocalDirectory(dirHandle, target.localFileName);
+        if (!deleted) {
+          onNotify(
+            'error',
+            'Folder Warning',
+            `Removed "${target.name}" from list, but it could not be removed from your PC folder.`
+          );
+        }
+      }
+    } else {
+      const deletedBlob = await blobStore.deleteBlob(target.id);
+      if (!deletedBlob) {
+        onNotify(
+          'error',
+          'Storage Warning',
+          `Removed "${target.name}" from list, but IndexedDB cleanup reported an error.`
+        );
+      }
     }
     onDeleteFile(target.id);
   };
@@ -332,11 +467,16 @@ export const FilesView: React.FC<FilesViewProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-slate-100">
-            Files Manager
-          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-slate-100">
+              Files Manager
+            </h1>
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+              Device Only • Not Synced
+            </span>
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Local file locker stored in IndexedDB — zero cloud uploads, works offline.
+            Save files strictly on this device (your chosen PC folder or local storage) — never uploaded to cloud.
           </p>
         </div>
 
@@ -375,23 +515,66 @@ export const FilesView: React.FC<FilesViewProps> = ({
         </div>
       )}
 
-      {/* Storage Usage Strip */}
-      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl accent-soft-bg accent-text flex items-center justify-center shrink-0">
-            <HardDrive className="w-4 h-4" />
+      {/* Storage Location & Usage Strip */}
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              usingPcFolder
+                ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400'
+                : 'accent-soft-bg accent-text'
+            }`}
+          >
+            {usingPcFolder ? <FolderCheck className="w-5 h-5" /> : <HardDrive className="w-5 h-5" />}
           </div>
-          <div>
-            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {files.length} {files.length === 1 ? 'File' : 'Files'} •{' '}
-              {formatFileSize(totalTrackedSize)} used
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {usingPcFolder && dirHandle
+                ? `PC Folder: ${dirHandle.name} • ${files.length} ${files.length === 1 ? 'File' : 'Files'} (${formatFileSize(totalTrackedSize)})`
+                : `${files.length} ${files.length === 1 ? 'File' : 'Files'} • ${formatFileSize(totalTrackedSize)} used`}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              {storageEstimate.supported && storageEstimate.quotaBytes
-                ? `Browser origin storage: ${formatFileSize(storageEstimate.usageBytes ?? 0)} / ${formatFileSize(storageEstimate.quotaBytes)}`
-                : 'Binary blobs stored safely in IndexedDB (not localStorage)'}
+              {usingPcFolder
+                ? 'Saved directly to your chosen folder on this PC using your full hard drive space.'
+                : dirHandle && dirPermission !== 'granted'
+                  ? `Saved folder "${dirHandle.name}" needs permission after restart. Click Reconnect.`
+                  : storageEstimate.supported && storageEstimate.quotaBytes
+                    ? `Browser storage: ${formatFileSize(storageEstimate.usageBytes ?? 0)} / ${formatFileSize(storageEstimate.quotaBytes)} (or pick a PC folder for full disk space)`
+                    : 'Stored locally on this device only (never synced to Supabase cloud)'}
             </div>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {dirHandle && dirPermission !== 'granted' && (
+            <button
+              type="button"
+              onClick={() => void handleReconnectFolder()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
+            >
+              <FolderCheck className="w-3.5 h-3.5" />
+              <span>Reconnect &ldquo;{dirHandle.name}&rdquo;</span>
+            </button>
+          )}
+          {dirPickerSupported && (
+            <button
+              type="button"
+              onClick={() => void handleChoosePcFolder()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+            >
+              <FolderPlus className="w-3.5 h-3.5 accent-text" />
+              <span>{dirHandle ? 'Change PC Folder' : 'Choose PC Folder'}</span>
+            </button>
+          )}
+          {dirHandle && (
+            <button
+              type="button"
+              onClick={() => void handleDisconnectFolder()}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Use Browser
+            </button>
+          )}
         </div>
       </section>
 
@@ -576,6 +759,14 @@ export const FilesView: React.FC<FilesViewProps> = ({
                           <span className="uppercase text-[11px]">
                             {getFileCategory(file.mimeType, file.name)}
                           </span>
+                          {file.storageBackend === 'local-folder' && (
+                            <>
+                              <span>•</span>
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 text-[10px] font-medium">
+                                PC Folder
+                              </span>
+                            </>
+                          )}
                           {folder && (
                             <>
                               <span>•</span>

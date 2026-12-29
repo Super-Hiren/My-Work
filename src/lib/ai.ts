@@ -22,18 +22,6 @@ export const SUGGESTED_PROMPTS: SuggestedPromptItem[] = [
     prompt: 'Review my active tasks and suggest an order of execution by priority and due date.',
   },
   {
-    id: 'prompt_projects',
-    area: 'Projects',
-    label: 'Project Status',
-    prompt: 'Give me a milestone progress check across my active and paused projects.',
-  },
-  {
-    id: 'prompt_calendar',
-    area: 'Calendar',
-    label: 'Weekly Schedule',
-    prompt: 'What calendar events, meetings, and deadlines do I have coming up this week?',
-  },
-  {
     id: 'prompt_finance',
     area: 'Finance',
     label: 'Finance Check',

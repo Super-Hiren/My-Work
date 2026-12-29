@@ -5,6 +5,7 @@ import type {
   WorkspaceData,
 } from '../types/workspace';
 import { getTodayKey, hydrateWorkspaceData } from './storage';
+import { mergeMarketWatchlists } from './markets';
 
 export function buildBackupPayload(
   workspace: WorkspaceData,
@@ -40,6 +41,7 @@ const OPTIONAL_ARRAY_FIELDS = [
   'budgets',
   'files',
   'aiConversations',
+  'marketWatchlist',
 ] as const;
 
 export function parseBackupFile(rawText: string): BackupPayload {
@@ -169,6 +171,7 @@ export function mergeWorkspaces(current: WorkspaceData, incoming: WorkspaceData)
     files: mergeById(current.files, incoming.files),
     activityHistory: mergeActivityHistory(current.activityHistory, incoming.activityHistory),
     aiConversations: mergeById(current.aiConversations, incoming.aiConversations),
+    marketWatchlist: mergeMarketWatchlists(current.marketWatchlist, incoming.marketWatchlist),
   };
 }
 

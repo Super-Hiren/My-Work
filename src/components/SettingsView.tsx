@@ -10,7 +10,13 @@ import {
   ShieldCheck,
   GitMerge,
   RefreshCw,
+  Cloud,
+  CloudOff,
+  LogOut,
+  Mail,
+  Loader2,
 } from 'lucide-react';
+import type { CloudSyncStatus } from '../lib/cloudSync';
 import type {
   AccentColor,
   BackupPayload,
@@ -29,6 +35,14 @@ interface SettingsViewProps {
   onExportBackup: () => void;
   onImportBackup: (payload: BackupPayload, mode: 'merge' | 'replace') => void;
   onShowError: (title: string, description?: string) => void;
+  cloudConfigured?: boolean;
+  cloudEmail?: string | null;
+  cloudSyncStatus?: CloudSyncStatus;
+  lastSyncedAt?: string | null;
+  cloudSyncError?: string | null;
+  onSyncNow?: () => void;
+  onOpenSignIn?: () => void;
+  onSignOut?: () => void;
 }
 
 const WIDGET_LABELS: { key: keyof OverviewWidgetSettings; label: string; desc: string }[] = [
@@ -45,7 +59,7 @@ const WIDGET_LABELS: { key: keyof OverviewWidgetSettings; label: string; desc: s
   {
     key: 'summaryStats',
     label: 'Summary Stat Cards',
-    desc: 'Saved Memories, Active Tasks, Habits %, and Vault status',
+    desc: 'Saved Memories, Active Tasks, Monthly Balance, and Vault status',
   },
   {
     key: 'pinnedNotes',
@@ -56,21 +70,6 @@ const WIDGET_LABELS: { key: keyof OverviewWidgetSettings; label: string; desc: s
     key: 'priorityTasks',
     label: "Today's Priority Tasks",
     desc: 'Top active tasks sorted by priority and due date',
-  },
-  {
-    key: 'todayHabits',
-    label: "Today's Habit Check-in & Focus",
-    desc: 'Daily habit toggles, streak badges, and focus session stats',
-  },
-  {
-    key: 'todaySchedule',
-    label: "Today's Schedule & Upcoming Events",
-    desc: 'Calendar events scheduled for today and the next 7 days',
-  },
-  {
-    key: 'activeProjects',
-    label: 'Active Projects & Progress',
-    desc: 'Active project cards with milestone progress bars',
   },
   {
     key: 'financeSnapshot',
@@ -91,6 +90,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBackup,
   onImportBackup,
   onShowError,
+  cloudConfigured = false,
+  cloudEmail = null,
+  cloudSyncStatus = 'unconfigured',
+  lastSyncedAt = null,
+  cloudSyncError = null,
+  onSyncNow,
+  onOpenSignIn,
+  onSignOut,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingBackup, setPendingBackup] = useState<BackupPayload | null>(null);
@@ -272,6 +279,116 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             );
           })}
         </div>
+      </section>
+
+      {/* Cloud Account & Email Sync */}
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="w-4 h-4 accent-text" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Account &amp; Email Cloud Sync
+            </h2>
+          </div>
+          {cloudEmail && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium self-start sm:self-auto ${
+                cloudSyncStatus === 'error'
+                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                  : cloudSyncStatus === 'syncing'
+                    ? 'accent-soft-bg accent-text'
+                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+              }`}
+            >
+              {cloudSyncStatus === 'syncing' ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : cloudSyncStatus === 'error' ? (
+                <CloudOff className="w-3 h-3" />
+              ) : (
+                <Check className="w-3 h-3" />
+              )}
+              {cloudSyncStatus === 'syncing'
+                ? 'Syncing...'
+                : cloudSyncStatus === 'error'
+                  ? 'Sync Error'
+                  : 'Synced'}
+            </span>
+          )}
+        </div>
+
+        {!cloudConfigured ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed">
+            <p className="font-medium text-slate-900 dark:text-slate-100">
+              Local-only mode is active. Connect Supabase to enable Email login &amp; auto-sync (for PC + Android APK).
+            </p>
+            <ol className="list-decimal list-inside space-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <li>Create a free project at <strong>supabase.com</strong>.</li>
+              <li>Run <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800">supabase/schema.sql</code> in Supabase SQL Editor.</li>
+              <li>Copy <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800">.env.example</code> to <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800">.env</code> and add your URL + Anon Key.</li>
+              <li>Restart <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800">npm run dev</code> to unlock Email Login!</li>
+            </ol>
+          </div>
+        ) : cloudEmail ? (
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-4 py-3 text-xs sm:text-sm">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Mail className="w-4 h-4 accent-text shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {cloudEmail}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Last synced: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleString() : 'Pending...'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {onSyncNow && (
+                  <button
+                    type="button"
+                    onClick={onSyncNow}
+                    disabled={cloudSyncStatus === 'syncing'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                    <span>Sync Now</span>
+                  </button>
+                )}
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {cloudSyncError && (
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {cloudSyncError}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-4 py-3">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+              You are currently browsing offline. Sign in with your email to sync your workspace across devices.
+            </p>
+            {onOpenSignIn && (
+              <button
+                type="button"
+                onClick={onOpenSignIn}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl accent-bg text-white text-xs sm:text-sm font-medium shrink-0"
+              >
+                <Mail className="w-4 h-4" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Smart Backup & Restore */}

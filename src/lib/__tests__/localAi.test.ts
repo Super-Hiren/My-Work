@@ -118,19 +118,25 @@ describe('Local Deterministic AI Retrieval & Sources', () => {
     expect(taskRes.sources.some((s) => s.kind === 'task')).toBe(true);
 
     // Projects progress
-    const projRes = await provider.answer(SUGGESTED_PROMPTS[2].prompt, ctx);
+    const projRes = await provider.answer(
+      'Give me a milestone progress check across my active and paused projects.',
+      ctx
+    );
     expect(projRes.content).toContain('MySpace OS v2');
     expect(projRes.content).toContain('50%');
     expect(projRes.sources.some((s) => s.kind === 'project' && s.id === 'proj_alpha')).toBe(true);
 
     // Calendar upcoming events
-    const calRes = await provider.answer(SUGGESTED_PROMPTS[3].prompt, ctx);
+    const calRes = await provider.answer(
+      'What calendar events, meetings, and deadlines do I have coming up this week?',
+      ctx
+    );
     expect(calRes.content).toContain('Architecture Review');
     expect(calRes.content).toContain('2026-12-12');
     expect(calRes.sources.some((s) => s.kind === 'event' && s.id === 'ev_demo')).toBe(true);
 
     // Finance summary & over-budget detection
-    const finRes = await provider.answer(SUGGESTED_PROMPTS[4].prompt, ctx);
+    const finRes = await provider.answer(SUGGESTED_PROMPTS[2].prompt, ctx);
     expect(finRes.content).toContain('Income: $5,000');
     expect(finRes.content).toContain('Expenses: $320');
     expect(finRes.content).toContain('[OVER]');

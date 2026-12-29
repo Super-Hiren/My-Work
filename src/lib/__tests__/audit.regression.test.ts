@@ -2,7 +2,6 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
-import { CalendarView } from '../../components/CalendarView';
 import { FinanceView } from '../../components/FinanceView';
 import { Modal } from '../../components/Modal';
 import { NotesHubView } from '../../components/NotesHubView';
@@ -13,10 +12,13 @@ import type { FinanceTransaction } from '../../types/workspace';
 describe('Audit Regression Tests', () => {
   beforeEach(() => {
     localStorage.clear();
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -112,12 +114,10 @@ describe('Audit Regression Tests', () => {
           folders: ws.folders,
           notes: ws.notes,
           tasks: ws.tasks,
-          habits: ws.habits,
           vaultConfigured: false,
           vaultUnlocked: false,
           onQuickDump,
           onToggleTask: vi.fn(),
-          onToggleHabitToday: vi.fn(),
           onNavigate: vi.fn(),
           onOpenNote: vi.fn(),
         })
@@ -133,12 +133,10 @@ describe('Audit Regression Tests', () => {
           folders: remainingFolders,
           notes: ws.notes,
           tasks: ws.tasks,
-          habits: ws.habits,
           vaultConfigured: false,
           vaultUnlocked: false,
           onQuickDump,
           onToggleTask: vi.fn(),
-          onToggleHabitToday: vi.fn(),
           onNavigate: vi.fn(),
           onOpenNote: vi.fn(),
         })
@@ -158,47 +156,6 @@ describe('Audit Regression Tests', () => {
     });
 
     expect(onQuickDump).toHaveBeenCalledWith('Fallback folder test', remainingFolders[0].id);
-
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
-  });
-
-  it('rejects Calendar event when endTime is set without startTime', async () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-
-    const onSaveEvent = vi.fn();
-    await act(async () => {
-      root.render(
-        React.createElement(CalendarView, {
-          events: [],
-          autoOpenNewEvent: true,
-          onConsumeAutoOpenNewEvent: vi.fn(),
-          onSaveEvent,
-          onDeleteEvent: vi.fn(),
-        })
-      );
-    });
-
-    const titleInput = container.querySelector('#cal-event-title') as HTMLInputElement;
-    const startInput = container.querySelector('#cal-event-start') as HTMLInputElement;
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(titleInput, 'Half-timed Event');
-      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
-      setter?.call(startInput, '');
-      startInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    await act(async () => {
-      titleInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-
-    expect(onSaveEvent).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Start time is required when an end time is specified.');
 
     await act(async () => {
       root.unmount();
@@ -230,14 +187,11 @@ describe('Audit Regression Tests', () => {
       root.render(
         React.createElement(FinanceView, {
           transactions: [customTx],
-          budgets: [],
           currency: '$',
           autoOpenNewTransaction: false,
           onConsumeAutoOpenNewTransaction: vi.fn(),
           onSaveTransaction,
           onDeleteTransaction: vi.fn(),
-          onSaveBudget: vi.fn(),
-          onDeleteBudget: vi.fn(),
           onChangeCurrency: vi.fn(),
         })
       );

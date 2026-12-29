@@ -1,17 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu, Search, Download, X, AlertTriangle } from 'lucide-react';
+import { Menu, Search, Download, X, AlertTriangle, Loader2 } from 'lucide-react';
+import type { User } from '@supabase/supabase-js';
 import type {
   AiConversation,
   AppView,
   BackupPayload,
-  CalendarEvent,
   EncryptedVaultRecord,
   FileMetadata,
-  FinanceBudget,
   FinanceTransaction,
+  MarketSymbol,
   Note,
   OverviewWidgetSettings,
-  Project,
   TaskPriority,
   ToastMessage,
   VaultItem,
@@ -20,7 +19,6 @@ import type {
 } from './types/workspace';
 import {
   createId,
-  getTodayKey,
   loadEncryptedVault,
   loadWorkspaceData,
   saveEncryptedVault,
@@ -42,11 +40,11 @@ import { NotesHubView } from './components/NotesHubView';
 import { TasksHabitsView } from './components/TasksHabitsView';
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
-import { CalendarView, type CalendarEventInput } from './components/CalendarView';
-import { ProjectsView, type ProjectInput } from './components/ProjectsView';
-import { FinanceView, type BudgetInput, type TransactionInput } from './components/FinanceView';
+import { AuthScreen } from './components/AuthScreen';
+import { BrandLogo } from './components/BrandLogo';
+import { FinanceView, type TransactionInput } from './components/FinanceView';
+import { MarketsView, type MarketsTab } from './components/MarketsView';
 import { FilesView } from './components/FilesView';
-import { AnalyticsView } from './components/AnalyticsView';
 import { AiView } from './components/AiView';
 import {
   createAssistantMessage,
@@ -55,6 +53,22 @@ import {
   deriveConversationTitle,
 } from './lib/ai';
 import { createLocalDeterministicAiProvider } from './lib/localAi';
+import {
+  DEFAULT_MARKET_WATCHLIST,
+  convertWatchlistNseToBse,
+  getEffectiveWatchlist,
+  normalizeMarketSymbol,
+} from './lib/markets';
+import { isCloudConfigured } from './lib/supabase';
+import {
+  fetchCloudWorkspace,
+  getActiveSession,
+  isFreshStarterWorkspace,
+  pushCloudWorkspace,
+  signOutAccount,
+  subscribeAuthChanges,
+  type CloudSyncStatus,
+} from './lib/cloudSync';
 
 const localAiProvider = createLocalDeterministicAiProvider();
 
@@ -78,14 +92,29 @@ export const App: React.FC = () => {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // Email Login & Cloud Sync (Supabase — gracefully stays local-only when unconfigured)
+  const cloudConfigured = isCloudConfigured();
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(cloudConfigured);
+  const [localOnlyBypass, setLocalOnlyBypass] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
+    cloudConfigured ? 'signed_out' : 'unconfigured'
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const cloudHydratedRef = useRef(false);
+  const workspaceRef = useRef(workspace);
+  const encryptedVaultRef = useRef(encryptedVault);
+  workspaceRef.current = workspace;
+  encryptedVaultRef.current = encryptedVault;
+
   // Cross-view deep links
   const [selectedFolderId, setSelectedFolderId] = useState<string | 'all' | 'pinned'>('all');
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
   const [autoOpenNewNote, setAutoOpenNewNote] = useState(false);
   const [autoFocusNewTask, setAutoFocusNewTask] = useState(false);
-  const [autoOpenNewEvent, setAutoOpenNewEvent] = useState(false);
-  const [autoOpenNewProject, setAutoOpenNewProject] = useState(false);
   const [autoOpenNewTransaction, setAutoOpenNewTransaction] = useState(false);
+  const [marketsInitialTab, setMarketsInitialTab] = useState<MarketsTab | undefined>(undefined);
   const [autoCreateAiConversation, setAutoCreateAiConversation] = useState(false);
 
   const pushToast = useCallback(
@@ -139,6 +168,110 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Initialize Supabase Email Auth session if configured
+  useEffect(() => {
+    if (!cloudConfigured) return;
+    let active = true;
+
+    getActiveSession().then((session) => {
+      if (!active) return;
+      setAuthUser(session?.user ?? null);
+      setAuthChecking(false);
+      if (!session?.user) {
+        setSyncStatus('signed_out');
+      }
+    });
+
+    const unsubscribe = subscribeAuthChanges((_session, user) => {
+      if (!active) return;
+      setAuthUser(user);
+      if (!user) {
+        cloudHydratedRef.current = false;
+        setSyncStatus('signed_out');
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [cloudConfigured]);
+
+  // Initial pull/merge when a user signs in with Email (keyed by authUser.id to avoid redundant refetches)
+  const authUserId = authUser?.id ?? null;
+  useEffect(() => {
+    if (!cloudConfigured || !authUserId) return;
+    let active = true;
+    cloudHydratedRef.current = false;
+    setSyncStatus('syncing');
+    setSyncError(null);
+
+    const runInitialSync = async () => {
+      try {
+        const snapshot = await fetchCloudWorkspace(authUserId);
+        if (!active) return;
+
+        if (snapshot) {
+          const localWs = workspaceRef.current;
+          // Preserve this device's local-only files (files never sync to cloud)
+          const mergedWs = isFreshStarterWorkspace(localWs)
+            ? snapshot.workspace
+            : mergeWorkspaces(snapshot.workspace, localWs);
+          setWorkspace({ ...mergedWs, files: localWs.files });
+
+          if (!encryptedVaultRef.current && snapshot.encryptedVault) {
+            saveEncryptedVault(snapshot.encryptedVault);
+            setEncryptedVault(snapshot.encryptedVault);
+          }
+
+          setLastSyncedAt(snapshot.updatedAt);
+          setSyncStatus('synced');
+        } else {
+          // First time signing in on cloud — upload existing local workspace safely
+          const uploadedAt = await pushCloudWorkspace(
+            authUserId,
+            workspaceRef.current,
+            encryptedVaultRef.current
+          );
+          if (!active) return;
+          setLastSyncedAt(uploadedAt);
+          setSyncStatus('synced');
+        }
+        cloudHydratedRef.current = true;
+      } catch (err) {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Unable to sync with cloud.';
+        setSyncError(msg);
+        setSyncStatus('error');
+        cloudHydratedRef.current = true;
+      }
+    };
+
+    void runInitialSync();
+    return () => {
+      active = false;
+    };
+  }, [cloudConfigured, authUserId]);
+
+  // Debounced auto-sync whenever workspace or encrypted vault changes while signed in
+  useEffect(() => {
+    if (!cloudConfigured || !authUserId || !cloudHydratedRef.current) return;
+    const timeoutId = window.setTimeout(async () => {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const updatedAt = await pushCloudWorkspace(authUserId, workspace, encryptedVault);
+        setLastSyncedAt(updatedAt);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Auto-sync failed.');
+        setSyncStatus('error');
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [cloudConfigured, authUserId, workspace, encryptedVault]);
+
   const lockVault = useCallback(
     (silent: boolean = false) => {
       masterPasswordRef.current = null;
@@ -150,6 +283,37 @@ export const App: React.FC = () => {
     },
     [pushToast]
   );
+
+  const handleManualSync = async () => {
+    if (!authUser) return;
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const updatedAt = await pushCloudWorkspace(authUser.id, workspace, encryptedVault);
+      setLastSyncedAt(updatedAt);
+      setSyncStatus('synced');
+      pushToast('success', 'Cloud Synced', 'All your data is safely backed up to your account.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed.';
+      setSyncError(msg);
+      setSyncStatus('error');
+      pushToast('error', 'Sync Failed', msg);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutAccount();
+      lockVault(true);
+      cloudHydratedRef.current = false;
+      setAuthUser(null);
+      setLocalOnlyBypass(false);
+      setSyncStatus('signed_out');
+      pushToast('info', 'Signed Out', 'Your cloud session has been closed.');
+    } catch (err) {
+      pushToast('error', 'Sign Out Failed', err instanceof Error ? err.message : undefined);
+    }
+  };
 
   // 5-minute inactivity auto-lock for Private Vault
   useEffect(() => {
@@ -346,127 +510,6 @@ export const App: React.FC = () => {
     pushToast('info', 'Completed Tasks Cleared');
   };
 
-  // Calendar event handlers
-  const handleSaveEvent = (eventData: CalendarEventInput) => {
-    const now = new Date().toISOString();
-    if (eventData.id) {
-      setWorkspace((prev) => ({
-        ...prev,
-        events: prev.events.map((ev) =>
-          ev.id === eventData.id
-            ? {
-                ...ev,
-                ...eventData,
-                id: ev.id,
-                updatedAt: now,
-              }
-            : ev
-        ),
-      }));
-      pushToast('success', 'Event Updated');
-    } else {
-      const created: CalendarEvent = {
-        ...eventData,
-        id: createId('ev'),
-        createdAt: now,
-        updatedAt: now,
-      };
-      setWorkspace((prev) => ({ ...prev, events: [...prev.events, created] }));
-      pushToast('success', 'Event Created', `${created.title} (${created.date})`);
-    }
-  };
-
-  const handleDeleteEvent = (eventId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      events: prev.events.filter((ev) => ev.id !== eventId),
-    }));
-    pushToast('info', 'Event Deleted');
-  };
-
-  // Projects handlers
-  const handleSaveProject = (projectData: ProjectInput) => {
-    const now = new Date().toISOString();
-    if (projectData.id) {
-      setWorkspace((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === projectData.id
-            ? {
-                ...p,
-                ...projectData,
-                id: p.id,
-                updatedAt: now,
-              }
-            : p
-        ),
-      }));
-      pushToast('success', 'Project Updated');
-    } else {
-      const created: Project = {
-        ...projectData,
-        id: createId('proj'),
-        createdAt: now,
-        updatedAt: now,
-      };
-      setWorkspace((prev) => ({ ...prev, projects: [created, ...prev.projects] }));
-      pushToast('success', 'Project Created', `${created.emoji} ${created.name}`);
-    }
-  };
-
-  const handleDeleteProject = (projectId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      projects: prev.projects.filter((p) => p.id !== projectId),
-      notes: prev.notes.map((n) => (n.projectId === projectId ? { ...n, projectId: null } : n)),
-      tasks: prev.tasks.map((t) => (t.projectId === projectId ? { ...t, projectId: null } : t)),
-      events: prev.events.map((e) => (e.projectId === projectId ? { ...e, projectId: null } : e)),
-      files: prev.files.map((f) => (f.projectId === projectId ? { ...f, projectId: null } : f)),
-    }));
-    pushToast('info', 'Project Deleted', 'Linked items remain intact.');
-  };
-
-  const handleToggleProjectMilestone = (projectId: string, milestoneId: string) => {
-    const now = new Date().toISOString();
-    setWorkspace((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) =>
-        p.id === projectId
-          ? {
-              ...p,
-              milestones: p.milestones.map((m) =>
-                m.id === milestoneId ? { ...m, done: !m.done } : m
-              ),
-              updatedAt: now,
-            }
-          : p
-      ),
-    }));
-  };
-
-  const handleUpdateProjectLinks = (
-    projectId: string,
-    linkedNoteIds: string[],
-    linkedTaskIds: string[]
-  ) => {
-    const noteSet = new Set(linkedNoteIds);
-    const taskSet = new Set(linkedTaskIds);
-    setWorkspace((prev) => ({
-      ...prev,
-      notes: prev.notes.map((n) => {
-        if (noteSet.has(n.id)) return { ...n, projectId };
-        if (n.projectId === projectId) return { ...n, projectId: null };
-        return n;
-      }),
-      tasks: prev.tasks.map((t) => {
-        if (taskSet.has(t.id)) return { ...t, projectId };
-        if (t.projectId === projectId) return { ...t, projectId: null };
-        return t;
-      }),
-    }));
-    pushToast('success', 'Project Links Updated');
-  };
-
   // Finance handlers
   const handleSaveTransaction = (txData: TransactionInput) => {
     const now = new Date().toISOString();
@@ -481,6 +524,7 @@ export const App: React.FC = () => {
                 description: txData.title,
                 amount: txData.amount,
                 type: txData.type,
+                paymentMode: txData.paymentMode,
                 category: txData.category,
                 date: txData.date,
                 notes: txData.notes,
@@ -493,6 +537,7 @@ export const App: React.FC = () => {
       const created: FinanceTransaction = {
         id: createId('tx'),
         type: txData.type,
+        paymentMode: txData.paymentMode,
         amount: txData.amount,
         category: txData.category,
         title: txData.title,
@@ -518,56 +563,47 @@ export const App: React.FC = () => {
     pushToast('info', 'Transaction Deleted');
   };
 
-  const handleSaveBudget = (budgetData: BudgetInput) => {
-    const now = new Date().toISOString();
-    if (budgetData.id) {
-      setWorkspace((prev) => ({
+  // Markets watchlist handlers (view-only TradingView symbols; zero trading)
+  const handleAddMarketSymbol = (item: MarketSymbol) => {
+    const normalized = normalizeMarketSymbol(item.symbol);
+    setWorkspace((prev) => {
+      const current = getEffectiveWatchlist(prev.marketWatchlist);
+      if (current.some((s) => normalizeMarketSymbol(s.symbol) === normalized)) {
+        return prev;
+      }
+      return {
         ...prev,
-        budgets: prev.budgets.map((b) =>
-          b.id === budgetData.id
-            ? {
-                ...b,
-                category: budgetData.category,
-                monthlyLimit: budgetData.monthlyLimit,
-                month: budgetData.month,
-              }
-            : b
-        ),
-      }));
-      pushToast('success', 'Budget Updated');
-    } else {
-      // Replace existing budget for same category & month if present, else add
-      setWorkspace((prev) => {
-        const existing = prev.budgets.find(
-          (b) => b.category === budgetData.category && b.month === budgetData.month
-        );
-        if (existing) {
-          return {
-            ...prev,
-            budgets: prev.budgets.map((b) =>
-              b.id === existing.id ? { ...b, monthlyLimit: budgetData.monthlyLimit } : b
-            ),
-          };
-        }
-        const created: FinanceBudget = {
-          id: createId('bd'),
-          category: budgetData.category,
-          monthlyLimit: budgetData.monthlyLimit,
-          month: budgetData.month,
-          createdAt: now,
-        };
-        return { ...prev, budgets: [...prev.budgets, created] };
-      });
-      pushToast('success', 'Budget Saved', budgetData.category);
-    }
+        marketWatchlist: [{ ...item, symbol: normalized }, ...current],
+      };
+    });
+    pushToast('success', 'Symbol Added', `${item.label} (${normalized})`);
   };
 
-  const handleDeleteBudget = (budgetId: string) => {
+  const handleRemoveMarketSymbol = (symbol: string) => {
+    const normalized = normalizeMarketSymbol(symbol);
     setWorkspace((prev) => ({
       ...prev,
-      budgets: prev.budgets.filter((b) => b.id !== budgetId),
+      marketWatchlist: getEffectiveWatchlist(prev.marketWatchlist).filter(
+        (s) => normalizeMarketSymbol(s.symbol) !== normalized
+      ),
     }));
-    pushToast('info', 'Budget Deleted');
+    pushToast('info', 'Symbol Removed', normalized);
+  };
+
+  const handleResetMarketWatchlist = () => {
+    setWorkspace((prev) => ({
+      ...prev,
+      marketWatchlist: [...DEFAULT_MARKET_WATCHLIST],
+    }));
+    pushToast('info', 'Watchlist Reset', 'Restored default Global & Indian (BSE) symbols.');
+  };
+
+  const handleConvertNseToBse = () => {
+    setWorkspace((prev) => ({
+      ...prev,
+      marketWatchlist: convertWatchlistNseToBse(getEffectiveWatchlist(prev.marketWatchlist)),
+    }));
+    pushToast('success', 'Switched to BSE', 'Updated Indian NSE symbols to BSE for TradingView embeds.');
   };
 
   // Files Manager handlers (metadata only; binaries live in IndexedDB)
@@ -688,8 +724,8 @@ export const App: React.FC = () => {
       folders: workspace.folders,
       notes: workspace.notes,
       tasks: workspace.tasks,
-      projects: workspace.projects,
-      events: workspace.events,
+      projects: [],
+      events: [],
       transactions: workspace.transactions,
       budgets: workspace.budgets,
       currency: workspace.settings.currency ?? '$',
@@ -712,68 +748,6 @@ export const App: React.FC = () => {
 
     return targetId;
   };
-
-  const handleAddHabit = (name: string, emoji: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      habits: [
-        ...prev.habits,
-        {
-          id: createId('habit'),
-          name,
-          emoji,
-          completedDates: [],
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }));
-    pushToast('success', 'Habit Created', `${emoji} ${name}`);
-  };
-
-  const handleToggleHabitDate = (habitId: string, dateKey: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      habits: prev.habits.map((h) => {
-        if (h.id !== habitId) return h;
-        const exists = h.completedDates.includes(dateKey);
-        return {
-          ...h,
-          completedDates: exists
-            ? h.completedDates.filter((d) => d !== dateKey)
-            : [...h.completedDates, dateKey].sort(),
-        };
-      }),
-    }));
-  };
-
-  const handleDeleteHabit = (habitId: string) => {
-    setWorkspace((prev) => ({ ...prev, habits: prev.habits.filter((h) => h.id !== habitId) }));
-    pushToast('info', 'Habit Removed');
-  };
-
-  const handleFocusSessionCompleted = useCallback(() => {
-    const today = getTodayKey();
-    setWorkspace((prev) => {
-      const nextCount =
-        prev.focusStats.date === today ? prev.focusStats.completedCount + 1 : 1;
-      const existingLog = prev.activityHistory[today];
-      return {
-        ...prev,
-        focusStats: { date: today, completedCount: nextCount },
-        activityHistory: {
-          ...prev.activityHistory,
-          [today]: {
-            date: today,
-            focusSessions: Math.max(existingLog?.focusSessions ?? 0, nextCount),
-            focusMinutes: Math.max(existingLog?.focusMinutes ?? 0, nextCount * 25),
-            tasksCompleted: existingLog?.tasksCompleted ?? 0,
-            habitsCompleted: existingLog?.habitsCompleted ?? 0,
-          },
-        },
-      };
-    });
-    pushToast('success', 'Focus Session Complete!', 'Great work — take a short break.');
-  }, [pushToast]);
 
   // Vault cryptographic handlers
   const handleSetupVault = async (masterPassword: string) => {
@@ -896,7 +870,37 @@ export const App: React.FC = () => {
 
   const showBackupBanner = shouldShowBackupReminder(workspace);
   const activeTasksCount = workspace.tasks.filter((t) => !t.done).length;
-  const activeProjectsCount = workspace.projects.filter((p) => p.status === 'active').length;
+  const marketWatchlist = getEffectiveWatchlist(workspace.marketWatchlist);
+
+  if (cloudConfigured && authChecking) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400">
+        <BrandLogo size={52} className="shadow-lg rounded-2xl" />
+        <div className="flex items-center gap-2 text-xs sm:text-sm">
+          <Loader2 className="w-4 h-4 animate-spin accent-text" />
+          <span>Checking account session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (cloudConfigured && !authUser && !localOnlyBypass) {
+    return (
+      <>
+        <AuthScreen
+          workspaceName={workspace.settings.workspaceName || 'MySpace OS'}
+          onAuthenticated={() => {
+            setLocalOnlyBypass(false);
+          }}
+          onContinueLocal={() => setLocalOnlyBypass(true)}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
@@ -919,11 +923,12 @@ export const App: React.FC = () => {
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         notesCount={workspace.notes.length}
         activeTasksCount={activeTasksCount}
-        eventsCount={workspace.events.length}
-        projectsCount={activeProjectsCount}
         transactionsCount={workspace.transactions.length}
+        marketsCount={marketWatchlist.length}
         filesCount={workspace.files.length}
         aiConversationsCount={workspace.aiConversations.length}
+        cloudEmail={authUser?.email ?? null}
+        cloudSyncStatus={syncStatus}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -990,34 +995,21 @@ export const App: React.FC = () => {
               folders={workspace.folders}
               notes={workspace.notes}
               tasks={workspace.tasks}
-              habits={workspace.habits}
-              events={workspace.events}
-              projects={workspace.projects}
               transactions={workspace.transactions}
               files={workspace.files}
-              focusStats={workspace.focusStats}
               vaultConfigured={encryptedVault !== null}
               vaultUnlocked={vaultUnlocked}
               onQuickDump={handleQuickDump}
               onToggleTask={handleToggleTask}
-              onToggleHabitToday={(habitId) => handleToggleHabitDate(habitId, getTodayKey())}
               onNavigate={setActiveView}
               onOpenNote={(noteId) => {
                 setSelectedFolderId('all');
                 setHighlightedNoteId(noteId);
                 setActiveView('notes');
               }}
-              onQuickCreateEvent={() => {
-                setActiveView('calendar');
-                setAutoOpenNewEvent(true);
-              }}
               onQuickCreateTask={() => {
                 setActiveView('tasks');
                 setAutoFocusNewTask(true);
-              }}
-              onQuickCreateProject={() => {
-                setActiveView('projects');
-                setAutoOpenNewProject(true);
               }}
               onQuickCreateTransaction={() => {
                 setActiveView('finance');
@@ -1026,48 +1018,33 @@ export const App: React.FC = () => {
             />
           )}
 
-          {activeView === 'calendar' && (
-            <CalendarView
-              events={workspace.events}
-              autoOpenNewEvent={autoOpenNewEvent}
-              onConsumeAutoOpenNewEvent={() => setAutoOpenNewEvent(false)}
-              onSaveEvent={handleSaveEvent}
-              onDeleteEvent={handleDeleteEvent}
-            />
-          )}
-
-          {activeView === 'projects' && (
-            <ProjectsView
-              projects={workspace.projects}
-              notes={workspace.notes}
-              tasks={workspace.tasks}
-              autoOpenNewProject={autoOpenNewProject}
-              onConsumeAutoOpenNewProject={() => setAutoOpenNewProject(false)}
-              onSaveProject={handleSaveProject}
-              onDeleteProject={handleDeleteProject}
-              onToggleMilestone={handleToggleProjectMilestone}
-              onUpdateProjectLinks={handleUpdateProjectLinks}
-              onOpenNote={(noteId) => {
-                setSelectedFolderId('all');
-                setHighlightedNoteId(noteId);
-                setActiveView('notes');
-              }}
-              onToggleTask={handleToggleTask}
-            />
-          )}
-
           {activeView === 'finance' && (
             <FinanceView
               transactions={workspace.transactions}
-              budgets={workspace.budgets}
               currency={workspace.settings.currency ?? '$'}
+              openingBalances={workspace.settings.financeOpeningBalances}
               autoOpenNewTransaction={autoOpenNewTransaction}
               onConsumeAutoOpenNewTransaction={() => setAutoOpenNewTransaction(false)}
               onSaveTransaction={handleSaveTransaction}
               onDeleteTransaction={handleDeleteTransaction}
-              onSaveBudget={handleSaveBudget}
-              onDeleteBudget={handleDeleteBudget}
               onChangeCurrency={(currency) => handleUpdateSettings({ currency })}
+              onSaveOpeningBalances={(financeOpeningBalances) => {
+                handleUpdateSettings({ financeOpeningBalances });
+                pushToast('success', 'Balances Updated', 'Bank / Online & Cash balances saved.');
+              }}
+            />
+          )}
+
+          {activeView === 'markets' && (
+            <MarketsView
+              watchlist={marketWatchlist}
+              theme={workspace.settings.theme}
+              initialTab={marketsInitialTab}
+              onConsumeInitialTab={() => setMarketsInitialTab(undefined)}
+              onAddSymbol={handleAddMarketSymbol}
+              onRemoveSymbol={handleRemoveMarketSymbol}
+              onResetWatchlist={handleResetMarketWatchlist}
+              onConvertNseToBse={handleConvertNseToBse}
             />
           )}
 
@@ -1080,20 +1057,6 @@ export const App: React.FC = () => {
               onMoveFile={handleMoveFile}
               onDeleteFile={handleDeleteFile}
               onNotify={pushToast}
-            />
-          )}
-
-          {activeView === 'analytics' && (
-            <AnalyticsView
-              tasks={workspace.tasks}
-              habits={workspace.habits}
-              notes={workspace.notes}
-              folders={workspace.folders}
-              projects={workspace.projects}
-              transactions={workspace.transactions}
-              focusStats={workspace.focusStats}
-              activityHistory={workspace.activityHistory}
-              currency={workspace.settings.currency ?? '$'}
             />
           )}
 
@@ -1135,22 +1098,12 @@ export const App: React.FC = () => {
           {activeView === 'tasks' && (
             <TasksHabitsView
               tasks={workspace.tasks}
-              habits={workspace.habits}
-              focusStats={workspace.focusStats}
-              timerMuted={workspace.settings.timerMuted}
               autoFocusNewTask={autoFocusNewTask}
               onConsumeAutoFocusNewTask={() => setAutoFocusNewTask(false)}
               onAddTask={handleAddTask}
               onToggleTask={handleToggleTask}
               onDeleteTask={handleDeleteTask}
               onClearCompletedTasks={handleClearCompletedTasks}
-              onAddHabit={handleAddHabit}
-              onToggleHabitDate={handleToggleHabitDate}
-              onDeleteHabit={handleDeleteHabit}
-              onToggleTimerMute={() =>
-                handleUpdateSettings({ timerMuted: !workspace.settings.timerMuted })
-              }
-              onFocusSessionCompleted={handleFocusSessionCompleted}
             />
           )}
 
@@ -1177,6 +1130,14 @@ export const App: React.FC = () => {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onShowError={(title, desc) => pushToast('error', title, desc)}
+              cloudConfigured={cloudConfigured}
+              cloudEmail={authUser?.email ?? null}
+              cloudSyncStatus={syncStatus}
+              lastSyncedAt={lastSyncedAt}
+              cloudSyncError={syncError}
+              onSyncNow={() => void handleManualSync()}
+              onOpenSignIn={() => setLocalOnlyBypass(false)}
+              onSignOut={() => void handleSignOut()}
             />
           )}
         </main>
@@ -1188,8 +1149,6 @@ export const App: React.FC = () => {
         notes={workspace.notes}
         folders={workspace.folders}
         tasks={workspace.tasks}
-        events={workspace.events}
-        projects={workspace.projects}
         files={workspace.files}
         aiConversations={workspace.aiConversations}
         theme={workspace.settings.theme}
@@ -1213,17 +1172,13 @@ export const App: React.FC = () => {
           setActiveView('tasks');
           setAutoFocusNewTask(true);
         }}
-        onNewEvent={() => {
-          setActiveView('calendar');
-          setAutoOpenNewEvent(true);
-        }}
-        onNewProject={() => {
-          setActiveView('projects');
-          setAutoOpenNewProject(true);
-        }}
         onNewTransaction={() => {
           setActiveView('finance');
           setAutoOpenNewTransaction(true);
+        }}
+        onOpenMarketNews={() => {
+          setMarketsInitialTab('news');
+          setActiveView('markets');
         }}
         onNewAiConversation={() => {
           setActiveView('ai');

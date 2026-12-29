@@ -8,6 +8,7 @@ import type {
   WorkspaceData,
   WorkspaceSettings,
 } from '../types/workspace';
+import { DEFAULT_MARKET_WATCHLIST, sanitizeWatchlist } from './markets';
 
 export const WORKSPACE_STORAGE_KEY = 'myspace_os_workspace_v1';
 export const VAULT_STORAGE_KEY = 'myspace_os_vault_v1';
@@ -224,6 +225,7 @@ export function createStarterWorkspaceData(): WorkspaceData {
     files: [],
     activityHistory: {},
     aiConversations: [],
+    marketWatchlist: DEFAULT_MARKET_WATCHLIST,
   };
 }
 
@@ -301,6 +303,12 @@ export function hydrateWorkspaceData(
     files: Array.isArray(parsed?.files) ? parsed.files : [],
     activityHistory,
     aiConversations: Array.isArray(parsed?.aiConversations) ? parsed.aiConversations : [],
+    marketWatchlist:
+      parsed?.marketWatchlist !== undefined
+        ? sanitizeWatchlist(parsed.marketWatchlist)
+        : useStarter
+          ? DEFAULT_MARKET_WATCHLIST
+          : [],
   };
 }
 

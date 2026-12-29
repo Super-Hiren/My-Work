@@ -3,10 +3,8 @@ import {
   AlertTriangle,
   BookOpen,
   Bot,
-  Calendar,
   Cpu,
   Edit3,
-  FolderKanban,
   CheckSquare,
   Loader2,
   MessageSquarePlus,
@@ -44,14 +42,14 @@ interface AiViewProps {
   providerLabel?: string;
 }
 
-const SOURCE_KIND_META: Record<
-  AiSourceKind,
-  { label: string; view: AppView; icon: React.ComponentType<{ className?: string }> }
+const SOURCE_KIND_META: Partial<
+  Record<
+    AiSourceKind,
+    { label: string; view: AppView; icon: React.ComponentType<{ className?: string }> }
+  >
 > = {
   note: { label: 'Note', view: 'notes', icon: BookOpen },
   task: { label: 'Task', view: 'tasks', icon: CheckSquare },
-  project: { label: 'Project', view: 'projects', icon: FolderKanban },
-  event: { label: 'Event', view: 'calendar', icon: Calendar },
   transaction: { label: 'Finance', view: 'finance', icon: Wallet },
 };
 
@@ -162,6 +160,7 @@ export const AiView: React.FC<AiViewProps> = ({
 
   const renderSourceBadge = (src: AiSourceReference) => {
     const meta = SOURCE_KIND_META[src.kind];
+    if (!meta) return null;
     const Icon = meta.icon;
     return (
       <button

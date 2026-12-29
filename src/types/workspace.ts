@@ -4,12 +4,10 @@ export type AppView =
   | 'tasks'
   | 'vault'
   | 'settings'
-  | 'calendar'
-  | 'projects'
   | 'finance'
   | 'files'
-  | 'analytics'
-  | 'ai';
+  | 'ai'
+  | 'markets';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -32,6 +30,11 @@ export interface OverviewWidgetSettings {
   recentFiles?: boolean;
 }
 
+export interface FinanceOpeningBalances {
+  online: number;
+  cash: number;
+}
+
 export interface WorkspaceSettings {
   workspaceName: string;
   userName: string;
@@ -43,6 +46,7 @@ export interface WorkspaceSettings {
   workspaceCreatedAt: string;
   timerMuted: boolean;
   currency?: string;
+  financeOpeningBalances?: FinanceOpeningBalances;
 }
 
 export interface Folder {
@@ -139,9 +143,12 @@ export interface Project {
 
 export type TransactionType = 'income' | 'expense';
 
+export type PaymentMode = 'online' | 'cash';
+
 export interface FinanceTransaction {
   id: string;
   type: TransactionType;
+  paymentMode?: PaymentMode; // defaults to 'online' for backward compatibility
   amount: number;
   category: string;
   title?: string;
@@ -168,6 +175,8 @@ export interface FileMetadata {
   folderId?: string | null;
   projectId?: string | null;
   tags: string[];
+  storageBackend?: 'indexeddb' | 'local-folder';
+  localFileName?: string; // Actual filename stored inside the user's chosen PC folder
   createdAt: string;
   updatedAt: string;
 }
@@ -178,6 +187,14 @@ export interface DailyActivityLog {
   focusMinutes: number;
   tasksCompleted: number;
   habitsCompleted: number;
+}
+
+export type MarketRegion = 'india' | 'global' | 'crypto' | 'commodities';
+
+export interface MarketSymbol {
+  symbol: string; // TradingView format, e.g. NSE:RELIANCE, NASDAQ:AAPL
+  label: string;
+  region: MarketRegion;
 }
 
 export type AiMode = 'local' | 'ollama' | 'byok';
@@ -250,6 +267,7 @@ export interface WorkspaceData {
   files: FileMetadata[];
   activityHistory: Record<string, DailyActivityLog>;
   aiConversations: AiConversation[];
+  marketWatchlist?: MarketSymbol[];
 }
 
 export type BackupSchemaVersion = 1 | 2;
