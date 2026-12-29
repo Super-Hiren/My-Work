@@ -289,7 +289,7 @@ function extractMetaContent(html, attrName, attrValue) {
   return m ? decodeEntities(m[1]).trim() : null;
 }
 
-async function fetchMarketNews(regionParam) {
+export async function fetchMarketNews(regionParam) {
   const region =
     regionParam === 'india' || regionParam === 'global' ? regionParam : 'all';
   const cacheKey = `news:${region}`;
@@ -409,7 +409,7 @@ function fetchHttpsText(rawUrl, redirectsLeft = 3) {
   });
 }
 
-async function fetchArticleContent(rawUrl) {
+export async function fetchArticleContent(rawUrl) {
   if (!isAllowedArticleUrl(rawUrl)) {
     throw new Error('This news source cannot be loaded inline.');
   }
