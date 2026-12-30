@@ -12,6 +12,88 @@ export interface CloudWorkspaceSnapshot {
 }
 
 const TABLE_NAME = 'user_workspaces';
+const LAST_SYNCED_META_KEY = 'myspace_os_cloud_synced_at_v1';
+const PENDING_CHANGES_KEY = 'myspace_os_cloud_pending_v1';
+
+export function getStoredCloudSyncedAt(userId: string): string | null {
+  try {
+    const raw = localStorage.getItem(LAST_SYNCED_META_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return typeof parsed?.[userId] === 'string' ? parsed[userId] : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredCloudSyncedAt(userId: string, updatedAt: string): void {
+  try {
+    const raw = localStorage.getItem(LAST_SYNCED_META_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    parsed[userId] = updatedAt;
+    localStorage.setItem(LAST_SYNCED_META_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getStoredPendingChanges(userId: string): boolean {
+  try {
+    const raw = localStorage.getItem(PENDING_CHANGES_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    return Boolean(parsed?.[userId]);
+  } catch {
+    return false;
+  }
+}
+
+export function setStoredPendingChanges(userId: string, pending: boolean): void {
+  try {
+    const raw = localStorage.getItem(PENDING_CHANGES_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    parsed[userId] = pending;
+    localStorage.setItem(PENDING_CHANGES_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function decideCloudPullAction(params: {
+  cloudUpdatedAt: string;
+  localLastSyncedAt: string | null;
+  hasPendingLocalChanges: boolean;
+  localIsFreshStarter: boolean;
+}): 'replace_from_cloud' | 'merge_and_push' | 'push_local' | 'noop' {
+  const { cloudUpdatedAt, localLastSyncedAt, hasPendingLocalChanges, localIsFreshStarter } = params;
+  const cloudMs = Date.parse(cloudUpdatedAt);
+  const localMs = localLastSyncedAt ? Date.parse(localLastSyncedAt) : NaN;
+  const cloudIsNewer =
+    !Number.isNaN(cloudMs) && (Number.isNaN(localMs) || cloudMs > localMs);
+
+  // If this device has untouched starter data, always adopt cloud state cleanly
+  if (localIsFreshStarter) {
+    return 'replace_from_cloud';
+  }
+
+  // If cloud is newer and this device has no unsynced edits, replace cleanly
+  // (ensures edits, opening balance changes, AND deletions from other devices reflect identically!)
+  if (cloudIsNewer && !hasPendingLocalChanges) {
+    return 'replace_from_cloud';
+  }
+
+  // If both sides changed (e.g. offline edits on this device + edits on PC), merge and push
+  if (cloudIsNewer && hasPendingLocalChanges) {
+    return 'merge_and_push';
+  }
+
+  // Cloud hasn't changed since last sync, but this device has unsynced edits
+  if (hasPendingLocalChanges) {
+    return 'push_local';
+  }
+
+  return 'noop';
+}
 
 function isValidVaultRecord(value: unknown): value is EncryptedVaultRecord {
   if (!value || typeof value !== 'object') return false;
@@ -170,11 +252,15 @@ export function isFreshStarterWorkspace(ws: WorkspaceData): boolean {
   const hasOnlyStarterNotes = ws.notes.every((n) => n.id === 'note_welcome' || n.id === 'note_quick_links');
   const hasOnlyStarterTasks = ws.tasks.every((t) => t.id === 'task_1' || t.id === 'task_2');
   const hasCustomFinance = ws.transactions.length > 0;
+  const hasOpeningBalance =
+    (ws.settings.financeOpeningBalances?.online ?? 0) !== 0 ||
+    (ws.settings.financeOpeningBalances?.cash ?? 0) !== 0;
   const hasCustomAi = ws.aiConversations.length > 0;
   return (
     hasOnlyStarterNotes &&
     hasOnlyStarterTasks &&
     !hasCustomFinance &&
+    !hasOpeningBalance &&
     !hasCustomAi
   );
 }

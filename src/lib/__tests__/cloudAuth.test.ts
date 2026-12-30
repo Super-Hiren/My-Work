@@ -2,7 +2,11 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidSupabaseConfig } from '../supabase';
-import { isFreshStarterWorkspace, stripLocalOnlyFieldsForCloud } from '../cloudSync';
+import {
+  decideCloudPullAction,
+  isFreshStarterWorkspace,
+  stripLocalOnlyFieldsForCloud,
+} from '../cloudSync';
 import { sanitizeLocalFileName } from '../localFolderDb';
 import { createStarterWorkspaceData } from '../storage';
 import { AuthScreen } from '../../components/AuthScreen';
@@ -58,6 +62,58 @@ describe('Cloud Sync & Supabase helpers', () => {
 
     expect(sanitizeLocalFileName('report:2026/final?.pdf')).toBe('report_2026_final_.pdf');
     expect(sanitizeLocalFileName('   ..  ')).toBe('file');
+  });
+
+  it('chooses the right two-way sync action to prevent zombie deletes and stale overwrites', () => {
+    // Cloud is newer & phone has no unsynced local edits -> replace cleanly (deletes/edits propagate!)
+    expect(
+      decideCloudPullAction({
+        cloudUpdatedAt: '2026-12-30T15:00:00.000Z',
+        localLastSyncedAt: '2026-12-30T14:00:00.000Z',
+        hasPendingLocalChanges: false,
+        localIsFreshStarter: false,
+      })
+    ).toBe('replace_from_cloud');
+
+    // Both PC and phone changed while offline -> merge and push
+    expect(
+      decideCloudPullAction({
+        cloudUpdatedAt: '2026-12-30T15:00:00.000Z',
+        localLastSyncedAt: '2026-12-30T14:00:00.000Z',
+        hasPendingLocalChanges: true,
+        localIsFreshStarter: false,
+      })
+    ).toBe('merge_and_push');
+
+    // Only phone has unsynced edits -> push local
+    expect(
+      decideCloudPullAction({
+        cloudUpdatedAt: '2026-12-30T14:00:00.000Z',
+        localLastSyncedAt: '2026-12-30T14:00:00.000Z',
+        hasPendingLocalChanges: true,
+        localIsFreshStarter: false,
+      })
+    ).toBe('push_local');
+
+    // Everything already identical -> noop
+    expect(
+      decideCloudPullAction({
+        cloudUpdatedAt: '2026-12-30T14:00:00.000Z',
+        localLastSyncedAt: '2026-12-30T14:00:00.000Z',
+        hasPendingLocalChanges: false,
+        localIsFreshStarter: false,
+      })
+    ).toBe('noop');
+
+    // Fresh starter phone logs in -> adopt cloud cleanly
+    expect(
+      decideCloudPullAction({
+        cloudUpdatedAt: '2026-12-30T14:00:00.000Z',
+        localLastSyncedAt: null,
+        hasPendingLocalChanges: false,
+        localIsFreshStarter: true,
+      })
+    ).toBe('replace_from_cloud');
   });
 });
 

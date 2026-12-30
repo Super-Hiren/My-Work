@@ -61,10 +61,15 @@ import {
 } from './lib/markets';
 import { isCloudConfigured } from './lib/supabase';
 import {
+  decideCloudPullAction,
   fetchCloudWorkspace,
   getActiveSession,
+  getStoredCloudSyncedAt,
+  getStoredPendingChanges,
   isFreshStarterWorkspace,
   pushCloudWorkspace,
+  setStoredCloudSyncedAt,
+  setStoredPendingChanges,
   signOutAccount,
   subscribeAuthChanges,
   type CloudSyncStatus,
@@ -103,6 +108,11 @@ export const App: React.FC = () => {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const cloudHydratedRef = useRef(false);
+  const applyingRemoteRef = useRef(false);
+  const hasPendingLocalChangesRef = useRef(false);
+  const syncInFlightRef = useRef(false);
+  const lastPullCheckRef = useRef(0);
+  const lastSyncedSignatureRef = useRef<string | null>(null);
   const workspaceRef = useRef(workspace);
   const encryptedVaultRef = useRef(encryptedVault);
   workspaceRef.current = workspace;
@@ -197,81 +207,6 @@ export const App: React.FC = () => {
     };
   }, [cloudConfigured]);
 
-  // Initial pull/merge when a user signs in with Email (keyed by authUser.id to avoid redundant refetches)
-  const authUserId = authUser?.id ?? null;
-  useEffect(() => {
-    if (!cloudConfigured || !authUserId) return;
-    let active = true;
-    cloudHydratedRef.current = false;
-    setSyncStatus('syncing');
-    setSyncError(null);
-
-    const runInitialSync = async () => {
-      try {
-        const snapshot = await fetchCloudWorkspace(authUserId);
-        if (!active) return;
-
-        if (snapshot) {
-          const localWs = workspaceRef.current;
-          // Preserve this device's local-only files (files never sync to cloud)
-          const mergedWs = isFreshStarterWorkspace(localWs)
-            ? snapshot.workspace
-            : mergeWorkspaces(snapshot.workspace, localWs);
-          setWorkspace({ ...mergedWs, files: localWs.files });
-
-          if (!encryptedVaultRef.current && snapshot.encryptedVault) {
-            saveEncryptedVault(snapshot.encryptedVault);
-            setEncryptedVault(snapshot.encryptedVault);
-          }
-
-          setLastSyncedAt(snapshot.updatedAt);
-          setSyncStatus('synced');
-        } else {
-          // First time signing in on cloud — upload existing local workspace safely
-          const uploadedAt = await pushCloudWorkspace(
-            authUserId,
-            workspaceRef.current,
-            encryptedVaultRef.current
-          );
-          if (!active) return;
-          setLastSyncedAt(uploadedAt);
-          setSyncStatus('synced');
-        }
-        cloudHydratedRef.current = true;
-      } catch (err) {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : 'Unable to sync with cloud.';
-        setSyncError(msg);
-        setSyncStatus('error');
-        cloudHydratedRef.current = true;
-      }
-    };
-
-    void runInitialSync();
-    return () => {
-      active = false;
-    };
-  }, [cloudConfigured, authUserId]);
-
-  // Debounced auto-sync whenever workspace or encrypted vault changes while signed in
-  useEffect(() => {
-    if (!cloudConfigured || !authUserId || !cloudHydratedRef.current) return;
-    const timeoutId = window.setTimeout(async () => {
-      setSyncStatus('syncing');
-      setSyncError(null);
-      try {
-        const updatedAt = await pushCloudWorkspace(authUserId, workspace, encryptedVault);
-        setLastSyncedAt(updatedAt);
-        setSyncStatus('synced');
-      } catch (err) {
-        setSyncError(err instanceof Error ? err.message : 'Auto-sync failed.');
-        setSyncStatus('error');
-      }
-    }, 1500);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [cloudConfigured, authUserId, workspace, encryptedVault]);
-
   const lockVault = useCallback(
     (silent: boolean = false) => {
       masterPasswordRef.current = null;
@@ -284,20 +219,186 @@ export const App: React.FC = () => {
     [pushToast]
   );
 
+  // Safe two-way sync helper: pulls cloud updates first so PC <-> Phone stay identical
+  // (including edits, opening balances, and deletions) while preserving device-local Files.
+  const authUserId = authUser?.id ?? null;
+
+  const computeSyncSignature = (ws: WorkspaceData, vault: EncryptedVaultRecord | null) =>
+    JSON.stringify({ ...ws, files: [], vault });
+
+  const applyRemoteSnapshot = useCallback(
+    (userId: string, nextWs: WorkspaceData, nextVault: EncryptedVaultRecord | null, updatedAt: string) => {
+      applyingRemoteRef.current = true;
+      const localFiles = workspaceRef.current.files;
+      const hydratedNext = { ...nextWs, files: localFiles };
+      lastSyncedSignatureRef.current = computeSyncSignature(hydratedNext, nextVault);
+      setWorkspace(hydratedNext);
+      if (nextVault) {
+        saveEncryptedVault(nextVault);
+        setEncryptedVault(nextVault);
+      } else if (nextVault === null && encryptedVaultRef.current !== null && !hasPendingLocalChangesRef.current) {
+        saveEncryptedVault(null);
+        setEncryptedVault(null);
+        lockVault(true);
+      }
+      setStoredCloudSyncedAt(userId, updatedAt);
+      setStoredPendingChanges(userId, false);
+      hasPendingLocalChangesRef.current = false;
+      setLastSyncedAt(updatedAt);
+      window.setTimeout(() => {
+        applyingRemoteRef.current = false;
+      }, 0);
+    },
+    [lockVault]
+  );
+
+  const pullAndReconcileCloud = useCallback(
+    async (userId: string, options?: { force?: boolean; silent?: boolean }): Promise<boolean> => {
+      if (syncInFlightRef.current) return false;
+      const now = Date.now();
+      if (!options?.force && now - lastPullCheckRef.current < 4000) return false;
+      lastPullCheckRef.current = now;
+      syncInFlightRef.current = true;
+
+      if (!options?.silent) {
+        setSyncStatus('syncing');
+        setSyncError(null);
+      }
+
+      try {
+        const snapshot = await fetchCloudWorkspace(userId);
+        const localWs = workspaceRef.current;
+        const localVault = encryptedVaultRef.current;
+
+        if (!snapshot) {
+          const uploadedAt = await pushCloudWorkspace(userId, localWs, localVault);
+          lastSyncedSignatureRef.current = computeSyncSignature(localWs, localVault);
+          setStoredCloudSyncedAt(userId, uploadedAt);
+          setStoredPendingChanges(userId, false);
+          hasPendingLocalChangesRef.current = false;
+          setLastSyncedAt(uploadedAt);
+          setSyncStatus('synced');
+          return true;
+        }
+
+        const action = decideCloudPullAction({
+          cloudUpdatedAt: snapshot.updatedAt,
+          localLastSyncedAt: getStoredCloudSyncedAt(userId),
+          hasPendingLocalChanges: hasPendingLocalChangesRef.current,
+          localIsFreshStarter: isFreshStarterWorkspace(localWs),
+        });
+
+        if (action === 'replace_from_cloud') {
+          applyRemoteSnapshot(userId, snapshot.workspace, snapshot.encryptedVault, snapshot.updatedAt);
+          setSyncStatus('synced');
+        } else if (action === 'merge_and_push') {
+          const merged = mergeWorkspaces(snapshot.workspace, localWs);
+          const mergedSafe = { ...merged, files: localWs.files };
+          const vaultToKeep = localVault ?? snapshot.encryptedVault;
+          const uploadedAt = await pushCloudWorkspace(userId, mergedSafe, vaultToKeep);
+          applyRemoteSnapshot(userId, mergedSafe, vaultToKeep, uploadedAt);
+          setSyncStatus('synced');
+        } else if (action === 'push_local') {
+          const uploadedAt = await pushCloudWorkspace(userId, localWs, localVault);
+          lastSyncedSignatureRef.current = computeSyncSignature(localWs, localVault);
+          setStoredCloudSyncedAt(userId, uploadedAt);
+          setStoredPendingChanges(userId, false);
+          hasPendingLocalChangesRef.current = false;
+          setLastSyncedAt(uploadedAt);
+          setSyncStatus('synced');
+        } else {
+          lastSyncedSignatureRef.current = computeSyncSignature(localWs, localVault);
+          setLastSyncedAt(snapshot.updatedAt);
+          setSyncStatus('synced');
+        }
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to sync with cloud.';
+        setSyncError(msg);
+        setSyncStatus('error');
+        return false;
+      } finally {
+        syncInFlightRef.current = false;
+        cloudHydratedRef.current = true;
+      }
+    },
+    [applyRemoteSnapshot]
+  );
+
+  // Initial pull/reconcile when user signs in with Email (keyed by authUser.id)
+  useEffect(() => {
+    if (!cloudConfigured || !authUserId) return;
+    cloudHydratedRef.current = false;
+    hasPendingLocalChangesRef.current = getStoredPendingChanges(authUserId);
+    setLastSyncedAt(getStoredCloudSyncedAt(authUserId));
+    void pullAndReconcileCloud(authUserId, { force: true });
+  }, [cloudConfigured, authUserId, pullAndReconcileCloud]);
+
+  // Auto-pull latest changes from other devices when tab regains focus, wakes up, comes online, or every 20s while visible
+  useEffect(() => {
+    if (!cloudConfigured || !authUserId) return;
+
+    const triggerPull = () => {
+      if (document.visibilityState === 'visible') {
+        void pullAndReconcileCloud(authUserId, { silent: true });
+      }
+    };
+
+    window.addEventListener('focus', triggerPull);
+    window.addEventListener('online', triggerPull);
+    document.addEventListener('visibilitychange', triggerPull);
+    const intervalId = window.setInterval(triggerPull, 20_000);
+
+    return () => {
+      window.removeEventListener('focus', triggerPull);
+      window.removeEventListener('online', triggerPull);
+      document.removeEventListener('visibilitychange', triggerPull);
+      window.clearInterval(intervalId);
+    };
+  }, [cloudConfigured, authUserId, pullAndReconcileCloud]);
+
+  // Debounced auto-sync whenever local workspace or encrypted vault actually changes while signed in
+  useEffect(() => {
+    if (!cloudConfigured || !authUserId || !cloudHydratedRef.current) return;
+    if (applyingRemoteRef.current) return;
+
+    const sig = computeSyncSignature(workspace, encryptedVault);
+    if (sig === lastSyncedSignatureRef.current) return;
+
+    hasPendingLocalChangesRef.current = true;
+    setStoredPendingChanges(authUserId, true);
+
+    const timeoutId = window.setTimeout(async () => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const updatedAt = await pushCloudWorkspace(authUserId, workspace, encryptedVault);
+        lastSyncedSignatureRef.current = sig;
+        setStoredCloudSyncedAt(authUserId, updatedAt);
+        setStoredPendingChanges(authUserId, false);
+        hasPendingLocalChangesRef.current = false;
+        setLastSyncedAt(updatedAt);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Auto-sync failed.');
+        setSyncStatus('error');
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    }, 1200);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [cloudConfigured, authUserId, workspace, encryptedVault]);
+
   const handleManualSync = async () => {
     if (!authUser) return;
-    setSyncStatus('syncing');
-    setSyncError(null);
-    try {
-      const updatedAt = await pushCloudWorkspace(authUser.id, workspace, encryptedVault);
-      setLastSyncedAt(updatedAt);
-      setSyncStatus('synced');
-      pushToast('success', 'Cloud Synced', 'All your data is safely backed up to your account.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sync failed.';
-      setSyncError(msg);
-      setSyncStatus('error');
-      pushToast('error', 'Sync Failed', msg);
+    const ok = await pullAndReconcileCloud(authUser.id, { force: true });
+    if (ok) {
+      pushToast('success', 'Cloud Synced', 'Your workspace is up to date across devices.');
+    } else {
+      pushToast('error', 'Sync Failed', 'Check your internet connection and try again.');
     }
   };
 
@@ -306,6 +407,9 @@ export const App: React.FC = () => {
       await signOutAccount();
       lockVault(true);
       cloudHydratedRef.current = false;
+      lastSyncedSignatureRef.current = null;
+      lastPullCheckRef.current = 0;
+      hasPendingLocalChangesRef.current = false;
       setAuthUser(null);
       setLocalOnlyBypass(false);
       setSyncStatus('signed_out');
