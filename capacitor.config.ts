@@ -5,6 +5,7 @@ const config: CapacitorConfig = {
   appName: 'MySpace OS',
   webDir: 'dist',
   server: {
+    url: 'https://dashcrft.netlify.app',
     androidScheme: 'https',
     cleartext: false,
   },

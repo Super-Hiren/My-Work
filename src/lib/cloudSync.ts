@@ -280,7 +280,9 @@ export function isFreshStarterWorkspace(ws: WorkspaceData): boolean {
   const hasOnlyStarterNotes = ws.notes.every((n) => n.id === 'note_welcome' || n.id === 'note_quick_links');
   const hasOnlyStarterTasks = ws.tasks.every((t) => t.id === 'task_1' || t.id === 'task_2');
   const hasCustomFinance =
-    ws.transactions.length > 0 || (ws.recurringBills?.length ?? 0) > 0;
+    ws.transactions.length > 0 ||
+    (ws.recurringBills?.length ?? 0) > 0 ||
+    (ws.fuelLogs?.length ?? 0) > 0;
   const hasOpeningBalance =
     (ws.settings.financeOpeningBalances?.online ?? 0) !== 0 ||
     (ws.settings.financeOpeningBalances?.cash ?? 0) !== 0;

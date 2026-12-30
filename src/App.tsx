@@ -8,6 +8,7 @@ import type {
   EncryptedVaultRecord,
   FileMetadata,
   FinanceTransaction,
+  FuelLogEntry,
   MarketSymbol,
   Note,
   OverviewWidgetSettings,
@@ -45,6 +46,7 @@ import { SettingsView } from './components/SettingsView';
 import { AuthScreen } from './components/AuthScreen';
 import { BrandLogo } from './components/BrandLogo';
 import { FinanceView, type RecurringBillInput, type TransactionInput } from './components/FinanceView';
+import { FuelView, type FuelLogInput } from './components/FuelView';
 import { MarketsView, type MarketsTab } from './components/MarketsView';
 import { FilesView } from './components/FilesView';
 import { AiView } from './components/AiView';
@@ -986,6 +988,87 @@ export const App: React.FC = () => {
     pushToast('success', 'Bill Marked Paid', `${bill.title} logged as expense.`);
   };
 
+  // Fuel / Petrol Mileage handlers
+  const handleSaveFuelLog = (input: FuelLogInput) => {
+    const now = new Date().toISOString();
+    const pricePerLiter =
+      input.liters > 0 && input.amount > 0 ? Math.round((input.amount / input.liters) * 100) / 100 : null;
+
+    if (input.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        fuelLogs: (prev.fuelLogs ?? []).map((log) =>
+          log.id === input.id
+            ? {
+                ...log,
+                vehicle: input.vehicle,
+                date: input.date,
+                odometerKm: input.odometerKm,
+                amount: input.amount,
+                liters: input.liters,
+                pricePerLiter,
+                isResetBaseline: Boolean(input.isResetBaseline),
+                notes: input.notes,
+              }
+            : log
+        ),
+      }));
+      pushToast('success', 'Fuel Log Updated');
+      return;
+    }
+
+    const created: FuelLogEntry = {
+      id: createId('fuel'),
+      vehicle: input.vehicle,
+      date: input.date,
+      odometerKm: input.odometerKm,
+      amount: input.amount,
+      liters: input.liters,
+      pricePerLiter,
+      isResetBaseline: Boolean(input.isResetBaseline),
+      notes: input.notes,
+      createdAt: now,
+    };
+
+    const financeTx: FinanceTransaction | null = input.logToFinance
+      ? {
+          id: createId('tx'),
+          type: 'expense',
+          paymentMode: input.paymentMode ?? 'online',
+          amount: input.amount,
+          category: 'Transport',
+          title: `Petrol — ${input.vehicle}`,
+          description: `Petrol — ${input.vehicle}`,
+          notes: `${input.liters} L @ ${input.odometerKm} km${input.notes ? ` • ${input.notes}` : ''}`,
+          date: input.date,
+          recurring: false,
+          createdAt: now,
+        }
+      : null;
+
+    setWorkspace((prev) => ({
+      ...prev,
+      fuelLogs: [created, ...(prev.fuelLogs ?? [])],
+      transactions: financeTx ? [financeTx, ...prev.transactions] : prev.transactions,
+    }));
+
+    pushToast(
+      'success',
+      'Petrol Fill-Up Saved',
+      financeTx
+        ? `${input.odometerKm.toLocaleString()} km (${input.liters} L) + added to Finance.`
+        : `${input.odometerKm.toLocaleString()} km (${input.liters} L)`
+    );
+  };
+
+  const handleDeleteFuelLog = (logId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      fuelLogs: (prev.fuelLogs ?? []).filter((l) => l.id !== logId),
+    }));
+    pushToast('info', 'Fuel Log Deleted');
+  };
+
   const handleDeleteTransaction = (txId: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -1388,6 +1471,7 @@ export const App: React.FC = () => {
         notesCount={workspace.notes.length}
         activeTasksCount={activeTasksCount}
         transactionsCount={workspace.transactions.length}
+        fuelLogsCount={(workspace.fuelLogs ?? []).length}
         marketsCount={marketWatchlist.length}
         filesCount={workspace.files.length}
         aiConversationsCount={workspace.aiConversations.length}
@@ -1500,6 +1584,15 @@ export const App: React.FC = () => {
               onSaveRecurringBill={handleSaveRecurringBill}
               onDeleteRecurringBill={handleDeleteRecurringBill}
               onMarkBillPaid={handleMarkBillPaid}
+            />
+          )}
+
+          {activeView === 'fuel' && (
+            <FuelView
+              fuelLogs={workspace.fuelLogs ?? []}
+              currency={workspace.settings.currency ?? '₹'}
+              onSaveFuelLog={handleSaveFuelLog}
+              onDeleteFuelLog={handleDeleteFuelLog}
             />
           )}
 

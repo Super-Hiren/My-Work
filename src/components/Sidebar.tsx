@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckSquare,
   FolderOpen,
+  Fuel,
   Sparkles,
   TrendingUp,
   Wallet,
@@ -42,6 +43,7 @@ interface SidebarProps {
   notesCount: number;
   activeTasksCount: number;
   transactionsCount?: number;
+  fuelLogsCount?: number;
   marketsCount?: number;
   filesCount?: number;
   aiConversationsCount?: number;
@@ -65,6 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   notesCount,
   activeTasksCount,
   transactionsCount = 0,
+  fuelLogsCount = 0,
   marketsCount = 0,
   filesCount = 0,
   aiConversationsCount = 0,
@@ -79,6 +82,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     { id: 'overview', label: 'Overview', icon: Home },
     { id: 'finance', label: 'Finance', icon: Wallet, badge: transactionsCount || undefined },
+    { id: 'fuel', label: 'Fuel & Mileage', icon: Fuel, badge: fuelLogsCount || undefined },
     { id: 'markets', label: 'Markets', icon: TrendingUp, badge: marketsCount || undefined },
     { id: 'files', label: 'Files', icon: FolderOpen, badge: filesCount || undefined },
     { id: 'ai', label: 'AI Assistant', icon: Sparkles, badge: aiConversationsCount || undefined },

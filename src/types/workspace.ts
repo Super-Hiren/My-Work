@@ -5,6 +5,7 @@ export type AppView =
   | 'vault'
   | 'settings'
   | 'finance'
+  | 'fuel'
   | 'files'
   | 'ai'
   | 'markets';
@@ -181,6 +182,19 @@ export interface RecurringBill {
   createdAt: string;
 }
 
+export interface FuelLogEntry {
+  id: string;
+  vehicle: string;
+  date: string; // YYYY-MM-DD
+  odometerKm: number;
+  amount: number;
+  liters: number;
+  pricePerLiter?: number | null;
+  isResetBaseline?: boolean; // True when previous fill-up was missed (resets distance/avg calculation)
+  notes?: string;
+  createdAt: string;
+}
+
 export interface FinanceBudget {
   id: string;
   category: string;
@@ -287,6 +301,7 @@ export interface WorkspaceData {
   transactions: FinanceTransaction[];
   budgets: FinanceBudget[];
   recurringBills?: RecurringBill[];
+  fuelLogs?: FuelLogEntry[];
   files: FileMetadata[];
   activityHistory: Record<string, DailyActivityLog>;
   aiConversations: AiConversation[];
