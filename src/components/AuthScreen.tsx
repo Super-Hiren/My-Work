@@ -15,19 +15,24 @@ import {
   sendPasswordResetEmail,
   signInWithEmail,
   signUpWithEmail,
+  updateAccountPassword,
 } from '../lib/cloudSync';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
 
 interface AuthScreenProps {
   workspaceName?: string;
+  recoveryMode?: boolean;
   onAuthenticated: () => void;
+  onPasswordUpdated?: () => void;
   onContinueLocal?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   workspaceName = 'MySpace OS',
+  recoveryMode = false,
   onAuthenticated,
+  onPasswordUpdated,
   onContinueLocal,
 }) => {
   const [mode, setMode] = useState<AuthMode>('signin');
@@ -49,6 +54,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     e.preventDefault();
     setError(null);
     setNotice(null);
+
+    if (recoveryMode) {
+      if (password.length < 6) {
+        setError('New password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setBusy(true);
+      try {
+        await updateAccountPassword(password);
+        setNotice('Password updated! Opening your workspace...');
+        setPassword('');
+        setConfirmPassword('');
+        onPasswordUpdated?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to update password.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
 
     const cleanEmail = email.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -115,17 +144,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {workspaceName}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-              {mode === 'signin'
-                ? 'Sign in with your email to sync your personal workspace.'
-                : mode === 'signup'
-                  ? 'Create your private email account to keep your data safe everywhere.'
-                  : 'Enter your email to receive a password reset link.'}
+              {recoveryMode
+                ? 'Choose a new password for your MySpace OS account.'
+                : mode === 'signin'
+                  ? 'Sign in with your email to sync your personal workspace.'
+                  : mode === 'signup'
+                    ? 'Create your private email account to keep your data safe everywhere.'
+                    : 'Enter your email to receive a password reset link.'}
             </p>
           </div>
         </div>
 
         {/* Mode Switcher */}
-        {mode !== 'reset' && (
+        {!recoveryMode && mode !== 'reset' && (
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             <button
               type="button"
@@ -154,38 +185,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="auth-email"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
-            >
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="auth-email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
-              />
+          {!recoveryMode && (
+            <div>
+              <label
+                htmlFor="auth-email"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Email Address
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="auth-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
-          {mode !== 'reset' && (
+          {(recoveryMode || mode !== 'reset') && (
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label
                   htmlFor="auth-password"
                   className="text-xs font-medium text-slate-600 dark:text-slate-300"
                 >
-                  Password
+                  {recoveryMode ? 'New Password' : 'Password'}
                 </label>
-                {mode === 'signin' && (
+                {!recoveryMode && mode === 'signin' && (
                   <button
                     type="button"
                     onClick={() => switchMode('reset')}
@@ -219,13 +252,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
 
-          {mode === 'signup' && (
+          {(recoveryMode || mode === 'signup') && (
             <div>
               <label
                 htmlFor="auth-confirm-password"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
               >
-                Confirm Password
+                {recoveryMode ? 'Confirm New Password' : 'Confirm Password'}
               </label>
               <input
                 id="auth-confirm-password"
@@ -261,11 +294,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           >
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>
-              {mode === 'signin'
-                ? 'Sign In'
-                : mode === 'signup'
-                  ? 'Create Account'
-                  : 'Send Reset Link'}
+              {recoveryMode
+                ? 'Update Password'
+                : mode === 'signin'
+                  ? 'Sign In'
+                  : mode === 'signup'
+                    ? 'Create Account'
+                    : 'Send Reset Link'}
             </span>
           </button>
 

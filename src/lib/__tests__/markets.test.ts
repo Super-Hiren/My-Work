@@ -142,6 +142,7 @@ describe('MarketsView UI & Navigation', () => {
     localStorage.clear();
     vi.stubEnv('VITE_SUPABASE_URL', '');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
+    vi.stubEnv('VITE_NEWS_API_BASE_URL', '');
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   });

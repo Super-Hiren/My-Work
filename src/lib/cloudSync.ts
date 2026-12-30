@@ -1,4 +1,4 @@
-import type { Session, User } from '@supabase/supabase-js';
+import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import type { EncryptedVaultRecord, WorkspaceData } from '../types/workspace';
 import { hydrateWorkspaceData } from './storage';
 import { getSupabaseClient } from './supabase';
@@ -116,12 +116,12 @@ export async function getActiveSession(): Promise<Session | null> {
 }
 
 export function subscribeAuthChanges(
-  callback: (session: Session | null, user: User | null) => void
+  callback: (session: Session | null, user: User | null, event?: AuthChangeEvent) => void
 ): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
-  const { data } = client.auth.onAuthStateChange((_event, session) => {
-    callback(session, session?.user ?? null);
+  const { data } = client.auth.onAuthStateChange((event, session) => {
+    callback(session, session?.user ?? null, event);
   });
   return () => data.subscription.unsubscribe();
 }
@@ -162,12 +162,40 @@ export async function signUpWithEmail(
   };
 }
 
+export function getAuthRedirectUrl(): string | undefined {
+  const configuredPublicUrl = (import.meta.env?.VITE_NEWS_API_BASE_URL as string | undefined)?.trim();
+  if (typeof window !== 'undefined') {
+    const origin = window.location.origin;
+    // Inside Capacitor APK origin is https://localhost (not reachable from email link)
+    if (origin && !/^https?:\/\/localhost$/i.test(origin)) {
+      return origin;
+    }
+  }
+  if (configuredPublicUrl && /^https?:\/\//i.test(configuredPublicUrl)) {
+    return configuredPublicUrl.replace(/\/+$/, '');
+  }
+  return undefined;
+}
+
 export async function sendPasswordResetEmail(email: string): Promise<void> {
   const client = getSupabaseClient();
   if (!client) {
     throw new Error('Cloud sync is not configured yet.');
   }
-  const { error } = await client.auth.resetPasswordForEmail(email.trim());
+  const redirectTo = getAuthRedirectUrl();
+  const { error } = await client.auth.resetPasswordForEmail(
+    email.trim(),
+    redirectTo ? { redirectTo } : undefined
+  );
+  if (error) throw new Error(error.message);
+}
+
+export async function updateAccountPassword(newPassword: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error('Cloud sync is not configured yet.');
+  }
+  const { error } = await client.auth.updateUser({ password: newPassword });
   if (error) throw new Error(error.message);
 }
 

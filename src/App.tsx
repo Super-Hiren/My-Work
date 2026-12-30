@@ -130,6 +130,9 @@ export const App: React.FC = () => {
   const cloudConfigured = isCloudConfigured();
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(cloudConfigured);
+  const [passwordRecovery, setPasswordRecovery] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash.includes('type=recovery')
+  );
   const [localOnlyBypass, setLocalOnlyBypass] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
     cloudConfigured ? 'signed_out' : 'unconfigured'
@@ -223,8 +226,11 @@ export const App: React.FC = () => {
       }
     });
 
-    const unsubscribe = subscribeAuthChanges((_session, user) => {
+    const unsubscribe = subscribeAuthChanges((_session, user, event) => {
       if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true);
+      }
       setAuthUser(user);
       if (!user) {
         cloudHydratedRef.current = false;
@@ -1312,6 +1318,33 @@ export const App: React.FC = () => {
           <span>Checking account session...</span>
         </div>
       </div>
+    );
+  }
+
+  if (cloudConfigured && passwordRecovery) {
+    return (
+      <>
+        <AuthScreen
+          workspaceName={workspace.settings.workspaceName || 'MySpace OS'}
+          recoveryMode
+          onAuthenticated={() => {
+            setPasswordRecovery(false);
+            setLocalOnlyBypass(false);
+          }}
+          onPasswordUpdated={() => {
+            setPasswordRecovery(false);
+            setLocalOnlyBypass(false);
+            if (typeof window !== 'undefined' && window.location.hash) {
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+            pushToast('success', 'Password Updated', 'Your account password has been changed.');
+          }}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
     );
   }
 
