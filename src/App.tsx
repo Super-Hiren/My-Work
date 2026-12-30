@@ -37,7 +37,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { CommandPalette } from './components/CommandPalette';
 import { OverviewView } from './components/OverviewView';
 import { NotesHubView } from './components/NotesHubView';
-import { TasksHabitsView } from './components/TasksHabitsView';
+import { TasksHabitsView, type TaskUpdatePatch } from './components/TasksHabitsView';
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
 import { AuthScreen } from './components/AuthScreen';
@@ -53,6 +53,13 @@ import {
   deriveConversationTitle,
 } from './lib/ai';
 import { createLocalDeterministicAiProvider } from './lib/localAi';
+import {
+  formatTime12h,
+  getDueTaskReminders,
+  getTaskReminderDate,
+  showBrowserNotification,
+} from './lib/reminders';
+import { playTimerChime } from './lib/sound';
 import {
   DEFAULT_MARKET_WATCHLIST,
   convertWatchlistNseToBse,
@@ -574,9 +581,61 @@ export const App: React.FC = () => {
     }));
   };
 
-  // Tasks & Habits handlers
-  const handleAddTask = (title: string, priority: TaskPriority, dueDate: string | null) => {
+  // Global task reminder checker: alerts once on mount, every 15s, and when tab becomes visible
+  useEffect(() => {
+    const checkReminders = () => {
+      const now = new Date();
+      const dueTasks = getDueTaskReminders(workspaceRef.current.tasks, now);
+      if (dueTasks.length === 0) return;
+
+      const notifiedAt = now.toISOString();
+      const dueIds = new Set(dueTasks.map((t) => t.id));
+
+      setWorkspace((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          dueIds.has(t.id) ? { ...t, reminderNotifiedAt: notifiedAt } : t
+        ),
+      }));
+
+      if (!workspaceRef.current.settings.timerMuted) {
+        playTimerChime();
+      }
+
+      dueTasks.forEach((task) => {
+        const timeLabel = formatTime12h(task.dueTime) || '9:00 AM';
+        const body = `${task.title} (${task.priority} priority • ${timeLabel})`;
+        showBrowserNotification('Task Reminder', body, `task-reminder-${task.id}`);
+        pushToast('info', 'Task Reminder', body);
+      });
+    };
+
+    checkReminders();
+    const intervalId = window.setInterval(checkReminders, 15_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkReminders();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [pushToast]);
+
+  // Tasks handlers
+  const handleAddTask = (
+    title: string,
+    priority: TaskPriority,
+    dueDate: string | null,
+    dueTime: string | null = null,
+    reminderEnabled: boolean = false
+  ) => {
     const now = new Date().toISOString();
+    const cleanDueTime = dueDate ? dueTime : null;
+    const cleanReminderEnabled = Boolean(dueDate && reminderEnabled);
     setWorkspace((prev) => ({
       ...prev,
       tasks: [
@@ -585,6 +644,9 @@ export const App: React.FC = () => {
           title,
           priority,
           dueDate,
+          dueTime: cleanDueTime,
+          reminderEnabled: cleanReminderEnabled,
+          reminderNotifiedAt: null,
           done: false,
           createdAt: now,
           completedAt: null,
@@ -592,17 +654,78 @@ export const App: React.FC = () => {
         ...prev.tasks,
       ],
     }));
+    if (cleanReminderEnabled && dueDate) {
+      const timeLabel = formatTime12h(cleanDueTime) || '9:00 AM';
+      pushToast('success', 'Task Reminder Set', `${title} — ${dueDate} at ${timeLabel}`);
+    }
+  };
+
+  const handleUpdateTask = (taskId: string, patch: TaskUpdatePatch) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const nextDueDate = patch.dueDate;
+        const nextDueTime = nextDueDate ? patch.dueTime : null;
+        const nextReminderEnabled = Boolean(nextDueDate && patch.reminderEnabled);
+        const scheduleChanged =
+          t.dueDate !== nextDueDate ||
+          (t.dueTime ?? null) !== nextDueTime ||
+          Boolean(t.reminderEnabled) !== nextReminderEnabled;
+        return {
+          ...t,
+          title: patch.title,
+          priority: patch.priority,
+          dueDate: nextDueDate,
+          dueTime: nextDueTime,
+          reminderEnabled: nextReminderEnabled,
+          reminderNotifiedAt: scheduleChanged ? null : (t.reminderNotifiedAt ?? null),
+        };
+      }),
+    }));
+    pushToast('success', 'Task Updated');
   };
 
   const handleToggleTask = (taskId: string) => {
+    const nowMs = Date.now();
     setWorkspace((prev) => ({
       ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId
-          ? { ...t, done: !t.done, completedAt: !t.done ? new Date().toISOString() : null }
-          : t
-      ),
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const nextDone = !t.done;
+        let nextNotifiedAt = t.reminderNotifiedAt ?? null;
+        if (!nextDone && t.reminderEnabled && t.dueDate) {
+          const reminderAt = getTaskReminderDate(t);
+          if (reminderAt && reminderAt.getTime() > nowMs) {
+            nextNotifiedAt = null;
+          }
+        }
+        return {
+          ...t,
+          done: nextDone,
+          completedAt: nextDone ? new Date().toISOString() : null,
+          reminderNotifiedAt: nextNotifiedAt,
+        };
+      }),
     }));
+  };
+
+  const handleTestNotification = () => {
+    if (!workspaceRef.current.settings.timerMuted) {
+      playTimerChime();
+    }
+    const shown = showBrowserNotification(
+      'MySpace OS — Reminder Test',
+      'Task reminders are active with date, time, and sound alerts.',
+      'myspace-reminder-test'
+    );
+    pushToast(
+      shown ? 'success' : 'info',
+      'Test Reminder Sent',
+      shown
+        ? 'Check your browser or system notification panel.'
+        : 'In-app toast & chime are active. Allow browser notifications for system popups.'
+    );
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -1205,9 +1328,15 @@ export const App: React.FC = () => {
               autoFocusNewTask={autoFocusNewTask}
               onConsumeAutoFocusNewTask={() => setAutoFocusNewTask(false)}
               onAddTask={handleAddTask}
+              onUpdateTask={handleUpdateTask}
               onToggleTask={handleToggleTask}
               onDeleteTask={handleDeleteTask}
               onClearCompletedTasks={handleClearCompletedTasks}
+              soundMuted={workspace.settings.timerMuted}
+              onToggleSound={() =>
+                handleUpdateSettings({ timerMuted: !workspace.settings.timerMuted })
+              }
+              onTestNotification={handleTestNotification}
             />
           )}
 

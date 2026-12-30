@@ -81,6 +81,9 @@ export interface Task {
   title: string;
   priority: TaskPriority;
   dueDate: string | null; // YYYY-MM-DD
+  dueTime?: string | null; // HH:mm (24-hour local time)
+  reminderEnabled?: boolean;
+  reminderNotifiedAt?: string | null; // ISO timestamp once notification fired
   done: boolean;
   projectId?: string | null;
   createdAt: string;

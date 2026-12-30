@@ -24,6 +24,7 @@ import type {
   WorkspaceSettings,
 } from '../types/workspace';
 import { formatDueBadge, isDateWithinNextDays } from '../lib/storage';
+import { formatTaskDueWithTime } from '../lib/reminders';
 import { calculateWalletBalances, formatCurrency } from '../lib/finance';
 import { filterAndSortFiles, formatFileSize, getFileCategory } from '../lib/files';
 
@@ -119,8 +120,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           id: t.id,
           kind: 'task',
           title: t.title,
-          dueDate: t.dueDate,
-          badge: formatDueBadge(t.dueDate),
+          dueDate: `${t.dueDate}T${t.dueTime ?? '09:00'}`,
+          badge: formatTaskDueWithTime(t.dueDate, t.dueTime),
         });
       }
     });
