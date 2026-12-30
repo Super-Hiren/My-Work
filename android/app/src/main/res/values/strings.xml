@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MySpace OS</string>
+    <string name="title_activity_main">MySpace OS</string>
+    <string name="package_name">com.hiren.myspaceos</string>
+    <string name="custom_url_scheme">com.hiren.myspaceos</string>
+</resources>

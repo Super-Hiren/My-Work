@@ -3,8 +3,20 @@ import type {
   FinanceOpeningBalances,
   FinanceTransaction,
   PaymentMode,
+  RecurringBill,
 } from '../types/workspace';
 import { getTodayKey } from './storage';
+
+export const BILL_CATEGORIES = [
+  'Housing',
+  'Utilities',
+  'Subscriptions',
+  'Investments',
+  'Health',
+  'Education',
+  'Transport',
+  'Other',
+];
 
 export const INCOME_CATEGORIES = [
   'Salary',
@@ -90,6 +102,19 @@ export function getTransactionPaymentMode(tx: FinanceTransaction): PaymentMode {
   return tx.paymentMode === 'cash' ? 'cash' : 'online';
 }
 
+export function getTransactionToPaymentMode(tx: FinanceTransaction): PaymentMode {
+  if (tx.toPaymentMode === 'cash' || tx.toPaymentMode === 'online') {
+    return tx.toPaymentMode;
+  }
+  return getTransactionPaymentMode(tx) === 'online' ? 'cash' : 'online';
+}
+
+export function formatTransferDirection(tx: FinanceTransaction): string {
+  const from = getTransactionPaymentMode(tx) === 'cash' ? 'Cash' : 'Bank';
+  const to = getTransactionToPaymentMode(tx) === 'cash' ? 'Cash' : 'Bank';
+  return `${from} → ${to}`;
+}
+
 export function normalizeOpeningBalances(
   balances?: Partial<FinanceOpeningBalances> | null
 ): FinanceOpeningBalances {
@@ -154,6 +179,7 @@ export interface WalletBalancesSummary extends MonthlyFinanceSummary {
   totalBalance: number;
   incomeCount: number;
   expenseCount: number;
+  transferCount: number;
 }
 
 export function calculateSummaryFromList(
@@ -163,8 +189,11 @@ export function calculateSummaryFromList(
   onlineExpenses: number;
   cashIncome: number;
   cashExpenses: number;
+  onlineTransferDelta: number;
+  cashTransferDelta: number;
   incomeCount: number;
   expenseCount: number;
+  transferCount: number;
 } {
   let totalIncome = 0;
   let totalExpenses = 0;
@@ -172,12 +201,26 @@ export function calculateSummaryFromList(
   let onlineExpenses = 0;
   let cashIncome = 0;
   let cashExpenses = 0;
+  let onlineTransferDelta = 0;
+  let cashTransferDelta = 0;
   let incomeCount = 0;
   let expenseCount = 0;
+  let transferCount = 0;
 
   for (const tx of transactions) {
     const amt = Number.isFinite(tx.amount) ? Math.max(0, tx.amount) : 0;
     const mode = getTransactionPaymentMode(tx);
+    if (tx.type === 'transfer') {
+      const toMode = getTransactionToPaymentMode(tx);
+      transferCount += 1;
+      if (mode !== toMode) {
+        if (mode === 'cash') cashTransferDelta -= amt;
+        else onlineTransferDelta -= amt;
+        if (toMode === 'cash') cashTransferDelta += amt;
+        else onlineTransferDelta += amt;
+      }
+      continue;
+    }
     if (tx.type === 'income') {
       totalIncome += amt;
       incomeCount += 1;
@@ -205,8 +248,11 @@ export function calculateSummaryFromList(
     onlineExpenses,
     cashIncome,
     cashExpenses,
+    onlineTransferDelta,
+    cashTransferDelta,
     incomeCount,
     expenseCount,
+    transferCount,
   };
 }
 
@@ -216,8 +262,10 @@ export function calculateWalletBalances(
 ): WalletBalancesSummary {
   const opening = normalizeOpeningBalances(openingBalances);
   const stats = calculateSummaryFromList(transactions);
-  const onlineBalance = opening.online + stats.onlineIncome - stats.onlineExpenses;
-  const cashBalance = opening.cash + stats.cashIncome - stats.cashExpenses;
+  const onlineBalance =
+    opening.online + stats.onlineIncome - stats.onlineExpenses + stats.onlineTransferDelta;
+  const cashBalance =
+    opening.cash + stats.cashIncome - stats.cashExpenses + stats.cashTransferDelta;
   const totalBalance = onlineBalance + cashBalance;
 
   return {
@@ -264,6 +312,7 @@ export function calculateMonthlySummary(
 
   for (const tx of transactions) {
     if (!tx.date.startsWith(monthKey)) continue;
+    if (tx.type === 'transfer') continue;
     const amt = Number.isFinite(tx.amount) ? Math.max(0, tx.amount) : 0;
     if (tx.type === 'income') {
       totalIncome += amt;
@@ -410,7 +459,13 @@ export function transactionsToCsv(transactions: FinanceTransaction[]): string {
         escapeCsvCell(tx.type),
         escapeCsvCell(tx.category),
         escapeCsvCell(String(tx.amount)),
-        escapeCsvCell(getTransactionPaymentMode(tx) === 'cash' ? 'Cash' : 'Online / Bank'),
+        escapeCsvCell(
+          tx.type === 'transfer'
+            ? formatTransferDirection(tx)
+            : getTransactionPaymentMode(tx) === 'cash'
+              ? 'Cash'
+              : 'Online / Bank'
+        ),
         escapeCsvCell(getTransactionNotes(tx)),
       ].join(',')
     );
@@ -432,4 +487,75 @@ export function downloadTransactionsCsv(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+// --- Recurring Bills / EMIs Helpers ---
+
+export function clampDueDayForMonth(dueDay: number, year: number, monthIndex: number): number {
+  const safeDay = Math.max(1, Math.min(31, Math.floor(Number.isFinite(dueDay) ? dueDay : 1)));
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  return Math.min(safeDay, lastDay);
+}
+
+export function getBillDueDateForMonth(bill: RecurringBill, monthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return getTodayKey();
+  const day = clampDueDayForMonth(bill.dueDay, y, m - 1);
+  return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function isBillPaidForMonth(bill: RecurringBill, monthKey: string): boolean {
+  return bill.lastPaidMonth === monthKey;
+}
+
+export function getBillStatusForMonth(
+  bill: RecurringBill,
+  now: Date = new Date()
+): { status: 'paid' | 'overdue' | 'due_today' | 'upcoming'; dueDate: string; label: string } {
+  const monthKey = getMonthKey(now);
+  const dueDate = getBillDueDateForMonth(bill, monthKey);
+  if (isBillPaidForMonth(bill, monthKey)) {
+    return { status: 'paid', dueDate, label: 'Paid' };
+  }
+  const todayKey = getTodayKey(now);
+  if (dueDate < todayKey) return { status: 'overdue', dueDate, label: 'Overdue' };
+  if (dueDate === todayKey) return { status: 'due_today', dueDate, label: 'Due today' };
+  const day = Number(dueDate.slice(8, 10));
+  const suffix =
+    day % 10 === 1 && day !== 11
+      ? 'st'
+      : day % 10 === 2 && day !== 12
+        ? 'nd'
+        : day % 10 === 3 && day !== 13
+          ? 'rd'
+          : 'th';
+  return { status: 'upcoming', dueDate, label: `Due ${day}${suffix}` };
+}
+
+export function isBillReminderDue(bill: RecurringBill, now: Date = new Date()): boolean {
+  if (!bill.reminderEnabled) return false;
+  const monthKey = getMonthKey(now);
+  if (bill.lastPaidMonth === monthKey) return false;
+  if (bill.lastRemindedMonth === monthKey) return false;
+
+  const year = now.getFullYear();
+  const monthIndex = now.getMonth();
+  const clampedDay = clampDueDayForMonth(bill.dueDay, year, monthIndex);
+
+  let hours = 9;
+  let minutes = 0;
+  if (bill.reminderTime && /^\d{2}:\d{2}$/.test(bill.reminderTime)) {
+    const [hh, mm] = bill.reminderTime.split(':').map(Number);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      hours = hh;
+      minutes = mm;
+    }
+  }
+
+  const reminderAt = new Date(year, monthIndex, clampedDay, hours, minutes, 0, 0);
+  return reminderAt.getTime() <= now.getTime();
+}
+
+export function getDueRecurringBills(bills: RecurringBill[], now: Date = new Date()): RecurringBill[] {
+  return bills.filter((bill) => isBillReminderDue(bill, now));
 }

@@ -1,4 +1,4 @@
-import type { Task } from '../types/workspace';
+import type { Note, Task } from '../types/workspace';
 import { formatDueBadge, getTodayKey } from './storage';
 
 export type NotificationStatus = NotificationPermission | 'unsupported';
@@ -54,6 +54,39 @@ export function isTaskReminderDue(task: Task, now: Date = new Date()): boolean {
 
 export function getDueTaskReminders(tasks: Task[], now: Date = new Date()): Task[] {
   return tasks.filter((task) => isTaskReminderDue(task, now));
+}
+
+export function getNoteReminderDate(note: Note): Date | null {
+  if (!note.dueDate) return null;
+  const dateParts = note.dueDate.split('-').map(Number);
+  if (dateParts.length !== 3 || !dateParts[0] || !dateParts[1] || !dateParts[2]) {
+    return null;
+  }
+  const [y, m, d] = dateParts;
+
+  let hours = 9;
+  let minutes = 0;
+  if (note.dueTime && /^\d{2}:\d{2}$/.test(note.dueTime)) {
+    const [hh, mm] = note.dueTime.split(':').map(Number);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      hours = hh;
+      minutes = mm;
+    }
+  }
+
+  return new Date(y, m - 1, d, hours, minutes, 0, 0);
+}
+
+export function isNoteReminderDue(note: Note, now: Date = new Date()): boolean {
+  if (!note.reminderEnabled) return false;
+  if (note.reminderNotifiedAt) return false;
+  const reminderAt = getNoteReminderDate(note);
+  if (!reminderAt) return false;
+  return reminderAt.getTime() <= now.getTime();
+}
+
+export function getDueNoteReminders(notes: Note[], now: Date = new Date()): Note[] {
+  return notes.filter((note) => isNoteReminderDue(note, now));
 }
 
 export function formatTime12h(dueTime?: string | null): string {

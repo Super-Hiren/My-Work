@@ -11,6 +11,7 @@ import type {
   MarketSymbol,
   Note,
   OverviewWidgetSettings,
+  RecurringBill,
   TaskPriority,
   ToastMessage,
   VaultItem,
@@ -19,6 +20,7 @@ import type {
 } from './types/workspace';
 import {
   createId,
+  getTodayKey,
   loadEncryptedVault,
   loadWorkspaceData,
   saveEncryptedVault,
@@ -42,7 +44,7 @@ import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
 import { AuthScreen } from './components/AuthScreen';
 import { BrandLogo } from './components/BrandLogo';
-import { FinanceView, type TransactionInput } from './components/FinanceView';
+import { FinanceView, type RecurringBillInput, type TransactionInput } from './components/FinanceView';
 import { MarketsView, type MarketsTab } from './components/MarketsView';
 import { FilesView } from './components/FilesView';
 import { AiView } from './components/AiView';
@@ -54,11 +56,31 @@ import {
 } from './lib/ai';
 import { createLocalDeterministicAiProvider } from './lib/localAi';
 import {
+  getAiProviderLabel,
+  loadByokAiConfig,
+  queryByokAi,
+  saveByokAiConfig,
+  type ByokAiConfig,
+} from './lib/byokAi';
+import {
+  formatCurrency,
+  getDueRecurringBills,
+  getMonthKey,
+} from './lib/finance';
+import {
   formatTime12h,
+  getDueNoteReminders,
   getDueTaskReminders,
   getTaskReminderDate,
   showBrowserNotification,
 } from './lib/reminders';
+import {
+  configureNativeStatusBar,
+  fireNativeTestNotification,
+  isNativePlatform,
+  requestNativeNotificationPermission,
+  syncNativeScheduledReminders,
+} from './lib/nativePlatform';
 import { playTimerChime } from './lib/sound';
 import {
   DEFAULT_MARKET_WATCHLIST,
@@ -133,6 +155,7 @@ export const App: React.FC = () => {
   const [autoOpenNewTransaction, setAutoOpenNewTransaction] = useState(false);
   const [marketsInitialTab, setMarketsInitialTab] = useState<MarketsTab | undefined>(undefined);
   const [autoCreateAiConversation, setAutoCreateAiConversation] = useState(false);
+  const [byokAiConfig, setByokAiConfig] = useState<ByokAiConfig>(() => loadByokAiConfig());
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -163,9 +186,10 @@ export const App: React.FC = () => {
     }
   }, [workspace, pushToast]);
 
-  // Apply Light/Dark theme + Accent CSS variables
+  // Apply Light/Dark theme + Accent CSS variables (+ Android Status Bar)
   useEffect(() => {
     applyThemeAndAccent(workspace.settings.theme, workspace.settings.accentColor);
+    void configureNativeStatusBar(workspace.settings.theme);
   }, [workspace.settings.theme, workspace.settings.accentColor]);
 
   // Update document title
@@ -525,30 +549,51 @@ export const App: React.FC = () => {
 
   const handleSaveNote = (noteData: Omit<Note, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => {
     const now = new Date().toISOString();
+    const cleanDueDate = noteData.dueDate || null;
+    const cleanDueTime = cleanDueDate ? (noteData.dueTime ?? null) : null;
+    const cleanReminderEnabled = Boolean(cleanDueDate && noteData.reminderEnabled);
+
     if (noteData.id) {
       setWorkspace((prev) => ({
         ...prev,
-        notes: prev.notes.map((n) =>
-          n.id === noteData.id
-            ? {
-                ...n,
-                ...noteData,
-                id: n.id,
-                updatedAt: now,
-              }
-            : n
-        ),
+        notes: prev.notes.map((n) => {
+          if (n.id !== noteData.id) return n;
+          const scheduleChanged =
+            n.dueDate !== cleanDueDate ||
+            (n.dueTime ?? null) !== cleanDueTime ||
+            Boolean(n.reminderEnabled) !== cleanReminderEnabled;
+          return {
+            ...n,
+            ...noteData,
+            id: n.id,
+            dueDate: cleanDueDate,
+            dueTime: cleanDueTime,
+            reminderEnabled: cleanReminderEnabled,
+            reminderNotifiedAt: scheduleChanged ? null : (n.reminderNotifiedAt ?? null),
+            updatedAt: now,
+          };
+        }),
       }));
       pushToast('success', 'Memory Updated');
     } else {
       const created: Note = {
         ...noteData,
+        dueDate: cleanDueDate,
+        dueTime: cleanDueTime,
+        reminderEnabled: cleanReminderEnabled,
+        reminderNotifiedAt: null,
         id: createId('note'),
         createdAt: now,
         updatedAt: now,
       };
       setWorkspace((prev) => ({ ...prev, notes: [created, ...prev.notes] }));
-      pushToast('success', 'Memory Saved');
+      pushToast(
+        'success',
+        cleanReminderEnabled ? 'Memory Reminder Set' : 'Memory Saved',
+        cleanReminderEnabled && cleanDueDate
+          ? `${created.title} — ${cleanDueDate} at ${formatTime12h(cleanDueTime) || '9:00 AM'}`
+          : undefined
+      );
     }
   };
 
@@ -581,24 +626,57 @@ export const App: React.FC = () => {
     }));
   };
 
-  // Global task reminder checker: alerts once on mount, every 15s, and when tab becomes visible
+  // Sync true OS-level background alarms on Android APK whenever reminders change
+  useEffect(() => {
+    if (!isNativePlatform()) return;
+    void syncNativeScheduledReminders({
+      tasks: workspace.tasks,
+      notes: workspace.notes,
+      recurringBills: workspace.recurringBills ?? [],
+      currency: workspace.settings.currency ?? '₹',
+    });
+  }, [workspace.tasks, workspace.notes, workspace.recurringBills, workspace.settings.currency]);
+
+  // Global reminder checker for Tasks, Notes & Recurring Bills/EMIs
   useEffect(() => {
     const checkReminders = () => {
       const now = new Date();
-      const dueTasks = getDueTaskReminders(workspaceRef.current.tasks, now);
-      if (dueTasks.length === 0) return;
+      const ws = workspaceRef.current;
+      const dueTasks = getDueTaskReminders(ws.tasks, now);
+      const dueNotes = getDueNoteReminders(ws.notes, now);
+      const dueBills = getDueRecurringBills(ws.recurringBills ?? [], now);
+      if (dueTasks.length === 0 && dueNotes.length === 0 && dueBills.length === 0) return;
 
       const notifiedAt = now.toISOString();
-      const dueIds = new Set(dueTasks.map((t) => t.id));
+      const monthKey = getMonthKey(now);
+      const dueTaskIds = new Set(dueTasks.map((t) => t.id));
+      const dueNoteIds = new Set(dueNotes.map((n) => n.id));
+      const dueBillIds = new Set(dueBills.map((b) => b.id));
+      const currency = ws.settings.currency ?? '₹';
 
       setWorkspace((prev) => ({
         ...prev,
-        tasks: prev.tasks.map((t) =>
-          dueIds.has(t.id) ? { ...t, reminderNotifiedAt: notifiedAt } : t
-        ),
+        tasks:
+          dueTaskIds.size > 0
+            ? prev.tasks.map((t) =>
+                dueTaskIds.has(t.id) ? { ...t, reminderNotifiedAt: notifiedAt } : t
+              )
+            : prev.tasks,
+        notes:
+          dueNoteIds.size > 0
+            ? prev.notes.map((n) =>
+                dueNoteIds.has(n.id) ? { ...n, reminderNotifiedAt: notifiedAt } : n
+              )
+            : prev.notes,
+        recurringBills:
+          dueBillIds.size > 0
+            ? (prev.recurringBills ?? []).map((b) =>
+                dueBillIds.has(b.id) ? { ...b, lastRemindedMonth: monthKey } : b
+              )
+            : prev.recurringBills,
       }));
 
-      if (!workspaceRef.current.settings.timerMuted) {
+      if (!ws.settings.timerMuted) {
         playTimerChime();
       }
 
@@ -607,6 +685,19 @@ export const App: React.FC = () => {
         const body = `${task.title} (${task.priority} priority • ${timeLabel})`;
         showBrowserNotification('Task Reminder', body, `task-reminder-${task.id}`);
         pushToast('info', 'Task Reminder', body);
+      });
+
+      dueNotes.forEach((note) => {
+        const timeLabel = formatTime12h(note.dueTime) || '9:00 AM';
+        const body = `${note.title} (${timeLabel})`;
+        showBrowserNotification('Memory Reminder', body, `note-reminder-${note.id}`);
+        pushToast('info', 'Memory Reminder', body);
+      });
+
+      dueBills.forEach((bill) => {
+        const body = `${bill.title} — ${formatCurrency(bill.amount, currency)} due today`;
+        showBrowserNotification('Bill / EMI Reminder', body, `bill-reminder-${bill.id}-${monthKey}`);
+        pushToast('info', 'Bill / EMI Due', body);
       });
     };
 
@@ -714,6 +805,22 @@ export const App: React.FC = () => {
     if (!workspaceRef.current.settings.timerMuted) {
       playTimerChime();
     }
+    if (isNativePlatform()) {
+      void (async () => {
+        const perm = await requestNativeNotificationPermission();
+        if (perm !== 'granted') {
+          pushToast('error', 'Permission Needed', 'Allow notifications for MySpace OS in Android Settings.');
+          return;
+        }
+        const ok = await fireNativeTestNotification();
+        pushToast(
+          ok ? 'success' : 'info',
+          'Test Reminder Scheduled',
+          ok ? 'Check your phone notification shade in ~2 seconds.' : 'Could not schedule native test alert.'
+        );
+      })();
+      return;
+    }
     const shown = showBrowserNotification(
       'MySpace OS — Reminder Test',
       'Task reminders are active with date, time, and sound alerts.',
@@ -740,6 +847,11 @@ export const App: React.FC = () => {
   // Finance handlers
   const handleSaveTransaction = (txData: TransactionInput) => {
     const now = new Date().toISOString();
+    const toPaymentMode =
+      txData.type === 'transfer'
+        ? (txData.toPaymentMode ?? (txData.paymentMode === 'online' ? 'cash' : 'online'))
+        : undefined;
+
     if (txData.id) {
       setWorkspace((prev) => ({
         ...prev,
@@ -752,7 +864,8 @@ export const App: React.FC = () => {
                 amount: txData.amount,
                 type: txData.type,
                 paymentMode: txData.paymentMode,
-                category: txData.category,
+                toPaymentMode,
+                category: txData.type === 'transfer' ? 'Transfer' : txData.category,
                 date: txData.date,
                 notes: txData.notes,
               }
@@ -765,8 +878,9 @@ export const App: React.FC = () => {
         id: createId('tx'),
         type: txData.type,
         paymentMode: txData.paymentMode,
+        toPaymentMode,
         amount: txData.amount,
-        category: txData.category,
+        category: txData.type === 'transfer' ? 'Transfer' : txData.category,
         title: txData.title,
         description: txData.title,
         notes: txData.notes,
@@ -778,8 +892,92 @@ export const App: React.FC = () => {
         ...prev,
         transactions: [created, ...prev.transactions],
       }));
-      pushToast('success', 'Transaction Added', txData.title);
+      pushToast(
+        'success',
+        txData.type === 'transfer' ? 'Transfer Saved' : 'Transaction Added',
+        txData.title
+      );
     }
+  };
+
+  const handleSaveRecurringBill = (billData: RecurringBillInput) => {
+    const now = new Date().toISOString();
+    if (billData.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        recurringBills: (prev.recurringBills ?? []).map((b) =>
+          b.id === billData.id
+            ? {
+                ...b,
+                ...billData,
+                id: b.id,
+                lastRemindedMonth:
+                  b.dueDay !== billData.dueDay ||
+                  b.reminderTime !== billData.reminderTime ||
+                  b.reminderEnabled !== billData.reminderEnabled
+                    ? null
+                    : b.lastRemindedMonth,
+              }
+            : b
+        ),
+      }));
+      pushToast('success', 'Bill / EMI Updated');
+    } else {
+      const created: RecurringBill = {
+        id: createId('bill'),
+        title: billData.title,
+        amount: billData.amount,
+        category: billData.category,
+        paymentMode: billData.paymentMode,
+        dueDay: billData.dueDay,
+        reminderTime: billData.reminderTime,
+        reminderEnabled: billData.reminderEnabled,
+        notes: billData.notes,
+        lastPaidMonth: null,
+        lastRemindedMonth: null,
+        createdAt: now,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        recurringBills: [created, ...(prev.recurringBills ?? [])],
+      }));
+      pushToast('success', 'Bill / EMI Added', `${billData.title} (day ${billData.dueDay})`);
+    }
+  };
+
+  const handleDeleteRecurringBill = (billId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      recurringBills: (prev.recurringBills ?? []).filter((b) => b.id !== billId),
+    }));
+    pushToast('info', 'Bill / EMI Deleted');
+  };
+
+  const handleMarkBillPaid = (bill: RecurringBill) => {
+    const today = getTodayKey();
+    const monthKey = getMonthKey();
+    const now = new Date().toISOString();
+    const tx: FinanceTransaction = {
+      id: createId('tx'),
+      type: 'expense',
+      paymentMode: bill.paymentMode,
+      amount: bill.amount,
+      category: bill.category,
+      title: bill.title,
+      description: bill.title,
+      notes: bill.notes ? `${bill.notes} (Recurring bill)` : 'Paid from Recurring Bills / EMIs',
+      date: today,
+      recurring: true,
+      createdAt: now,
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      recurringBills: (prev.recurringBills ?? []).map((b) =>
+        b.id === bill.id ? { ...b, lastPaidMonth: monthKey } : b
+      ),
+    }));
+    pushToast('success', 'Bill Marked Paid', `${bill.title} logged as expense.`);
   };
 
   const handleDeleteTransaction = (txId: string) => {
@@ -946,8 +1144,8 @@ export const App: React.FC = () => {
       }));
     }
 
-    // Retrieve deterministic local answer strictly from non-vault workspace data
-    const reply = await localAiProvider.answer(content, {
+    // Retrieve answer via optional BYOK Gemini/Groq or deterministic local search (Vault strictly excluded)
+    const aiContext = {
       folders: workspace.folders,
       notes: workspace.notes,
       tasks: workspace.tasks,
@@ -955,8 +1153,14 @@ export const App: React.FC = () => {
       events: [],
       transactions: workspace.transactions,
       budgets: workspace.budgets,
+      recurringBills: workspace.recurringBills ?? [],
       currency: workspace.settings.currency ?? '$',
-    });
+    };
+
+    const reply =
+      byokAiConfig.provider !== 'local' && byokAiConfig.apiKey.trim()
+        ? await queryByokAi(content, byokAiConfig, aiContext)
+        : await localAiProvider.answer(content, aiContext);
 
     const assistantMsg = createAssistantMessage(reply.content, reply.sources);
 
@@ -1250,6 +1454,7 @@ export const App: React.FC = () => {
               transactions={workspace.transactions}
               currency={workspace.settings.currency ?? '$'}
               openingBalances={workspace.settings.financeOpeningBalances}
+              recurringBills={workspace.recurringBills ?? []}
               autoOpenNewTransaction={autoOpenNewTransaction}
               onConsumeAutoOpenNewTransaction={() => setAutoOpenNewTransaction(false)}
               onSaveTransaction={handleSaveTransaction}
@@ -1259,6 +1464,9 @@ export const App: React.FC = () => {
                 handleUpdateSettings({ financeOpeningBalances });
                 pushToast('success', 'Balances Updated', 'Bank / Online & Cash balances saved.');
               }}
+              onSaveRecurringBill={handleSaveRecurringBill}
+              onDeleteRecurringBill={handleDeleteRecurringBill}
+              onMarkBillPaid={handleMarkBillPaid}
             />
           )}
 
@@ -1297,7 +1505,17 @@ export const App: React.FC = () => {
               onDeleteConversation={handleDeleteAiConversation}
               onSendMessage={handleSendAiMessage}
               onNavigateSource={setActiveView}
-              providerLabel={localAiProvider.label}
+              providerLabel={getAiProviderLabel(byokAiConfig)}
+              byokConfig={byokAiConfig}
+              onSaveByokConfig={(cfg) => {
+                saveByokAiConfig(cfg);
+                setByokAiConfig(cfg);
+                pushToast(
+                  'success',
+                  'AI Provider Updated',
+                  `Active mode: ${getAiProviderLabel(cfg)}`
+                );
+              }}
             />
           )}
 

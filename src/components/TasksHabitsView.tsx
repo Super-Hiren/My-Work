@@ -23,6 +23,11 @@ import {
   requestNotificationPermission,
   type NotificationStatus,
 } from '../lib/reminders';
+import {
+  getNativeNotificationStatus,
+  isNativePlatform,
+  requestNativeNotificationPermission,
+} from '../lib/nativePlatform';
 
 export interface TaskUpdatePatch {
   title: string;
@@ -72,9 +77,20 @@ export const TasksHabitsView: React.FC<TasksHabitsViewProps> = ({
   const [taskReminderEnabled, setTaskReminderEnabled] = useState(false);
   const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'done'>('all');
   const [notificationStatus, setNotificationStatus] = useState<NotificationStatus>(() =>
-    getNotificationStatus()
+    isNativePlatform() ? 'default' : getNotificationStatus()
   );
   const [requestingPermission, setRequestingPermission] = useState(false);
+
+  useEffect(() => {
+    if (!isNativePlatform()) return;
+    let active = true;
+    void getNativeNotificationStatus().then((status) => {
+      if (active) setNotificationStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Edit Task / Reminder Modal state
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -130,7 +146,9 @@ export const TasksHabitsView: React.FC<TasksHabitsViewProps> = ({
   const handleEnableNotifications = async () => {
     setRequestingPermission(true);
     try {
-      const next = await requestNotificationPermission();
+      const next = isNativePlatform()
+        ? await requestNativeNotificationPermission()
+        : await requestNotificationPermission();
       setNotificationStatus(next);
     } finally {
       setRequestingPermission(false);

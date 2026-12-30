@@ -1,0 +1,25 @@
+{
+  "name": "MySpace OS — Personal Workspace",
+  "short_name": "MySpace OS",
+  "description": "Personal local-first workspace for finance, tasks, reminders, notes, markets, and private vault.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./myspace-logo.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

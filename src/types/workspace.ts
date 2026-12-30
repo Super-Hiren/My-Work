@@ -71,6 +71,9 @@ export interface Note {
   checklist: ChecklistItem[];
   pinned: boolean;
   dueDate: string | null; // YYYY-MM-DD optional reminder date
+  dueTime?: string | null; // HH:mm (24-hour local time)
+  reminderEnabled?: boolean;
+  reminderNotifiedAt?: string | null; // ISO timestamp once notification fired
   projectId?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -144,14 +147,15 @@ export interface Project {
   updatedAt: string;
 }
 
-export type TransactionType = 'income' | 'expense';
+export type TransactionType = 'income' | 'expense' | 'transfer';
 
 export type PaymentMode = 'online' | 'cash';
 
 export interface FinanceTransaction {
   id: string;
   type: TransactionType;
-  paymentMode?: PaymentMode; // defaults to 'online' for backward compatibility
+  paymentMode?: PaymentMode; // source account; defaults to 'online' for backward compatibility
+  toPaymentMode?: PaymentMode; // destination account when type === 'transfer'
   amount: number;
   category: string;
   title?: string;
@@ -159,6 +163,21 @@ export interface FinanceTransaction {
   notes?: string;
   date: string; // YYYY-MM-DD
   recurring: boolean;
+  createdAt: string;
+}
+
+export interface RecurringBill {
+  id: string;
+  title: string;
+  amount: number;
+  category: string;
+  paymentMode: PaymentMode;
+  dueDay: number; // 1..31
+  reminderTime?: string | null; // HH:mm (defaults to 09:00)
+  reminderEnabled: boolean;
+  lastPaidMonth?: string | null; // YYYY-MM
+  lastRemindedMonth?: string | null; // YYYY-MM
+  notes?: string;
   createdAt: string;
 }
 
@@ -178,8 +197,8 @@ export interface FileMetadata {
   folderId?: string | null;
   projectId?: string | null;
   tags: string[];
-  storageBackend?: 'indexeddb' | 'local-folder';
-  localFileName?: string; // Actual filename stored inside the user's chosen PC folder
+  storageBackend?: 'indexeddb' | 'local-folder' | 'native-folder';
+  localFileName?: string; // Actual filename stored inside the user's chosen PC folder or Android Documents/MySpaceOS folder
   createdAt: string;
   updatedAt: string;
 }
@@ -267,6 +286,7 @@ export interface WorkspaceData {
   projects: Project[];
   transactions: FinanceTransaction[];
   budgets: FinanceBudget[];
+  recurringBills?: RecurringBill[];
   files: FileMetadata[];
   activityHistory: Record<string, DailyActivityLog>;
   aiConversations: AiConversation[];

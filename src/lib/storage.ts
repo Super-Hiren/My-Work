@@ -222,6 +222,7 @@ export function createStarterWorkspaceData(): WorkspaceData {
     projects: [],
     transactions: [],
     budgets: [],
+    recurringBills: [],
     files: [],
     activityHistory: {},
     aiConversations: [],
@@ -300,6 +301,7 @@ export function hydrateWorkspaceData(
     projects: Array.isArray(parsed?.projects) ? parsed.projects : [],
     transactions: Array.isArray(parsed?.transactions) ? parsed.transactions : [],
     budgets: Array.isArray(parsed?.budgets) ? parsed.budgets : [],
+    recurringBills: Array.isArray(parsed?.recurringBills) ? parsed.recurringBills : [],
     files: Array.isArray(parsed?.files) ? parsed.files : [],
     activityHistory,
     aiConversations: Array.isArray(parsed?.aiConversations) ? parsed.aiConversations : [],
@@ -320,8 +322,18 @@ export function loadWorkspaceData(): WorkspaceData {
       saveWorkspaceData(starter);
       return starter;
     }
-    const parsed = JSON.parse(raw) as Partial<WorkspaceData>;
-    return hydrateWorkspaceData(parsed, { useStarterFallbacks: true });
+    try {
+      const parsed = JSON.parse(raw) as Partial<WorkspaceData>;
+      return hydrateWorkspaceData(parsed, { useStarterFallbacks: true });
+    } catch {
+      // Preserve corrupted payload for manual recovery instead of silently destroying it
+      try {
+        localStorage.setItem(`${WORKSPACE_STORAGE_KEY}_corrupt_backup`, raw);
+      } catch {
+        // Ignore quota errors
+      }
+      return starter;
+    }
   } catch {
     return starter;
   }

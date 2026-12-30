@@ -31,6 +31,14 @@ export interface MarketArticleContent {
 
 export const MARKET_NEWS_CACHE_KEY = 'myspace_os_market_news_cache_v1';
 
+function getNewsApiBaseUrl(): string {
+  const configured = (import.meta.env?.VITE_NEWS_API_BASE_URL as string | undefined)?.trim();
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured.replace(/\/+$/, '');
+  }
+  return '';
+}
+
 export function isSafeHttpUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
@@ -102,7 +110,8 @@ export async function fetchMarketNewsFeed(
   region: MarketNewsRegion = 'all',
   signal?: AbortSignal
 ): Promise<MarketNewsFeedResponse> {
-  const response = await fetch(`/api/market-news?region=${encodeURIComponent(region)}`, {
+  const base = getNewsApiBaseUrl();
+  const response = await fetch(`${base}/api/market-news?region=${encodeURIComponent(region)}`, {
     signal,
     headers: { Accept: 'application/json' },
   });
@@ -127,7 +136,8 @@ export async function fetchMarketArticleInline(
   url: string,
   signal?: AbortSignal
 ): Promise<MarketArticleContent> {
-  const response = await fetch(`/api/market-article?url=${encodeURIComponent(url)}`, {
+  const base = getNewsApiBaseUrl();
+  const response = await fetch(`${base}/api/market-article?url=${encodeURIComponent(url)}`, {
     signal,
     headers: { Accept: 'application/json' },
   });

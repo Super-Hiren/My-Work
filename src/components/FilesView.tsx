@@ -32,6 +32,13 @@ import {
   type ExtendedDirectoryHandle,
 } from '../lib/localFolderDb';
 import {
+  NATIVE_FILES_SUBDIR,
+  deleteBlobFromNativeFolder,
+  isNativeAndroid,
+  readBlobFromNativeFolder,
+  writeBlobToNativeFolder,
+} from '../lib/nativePlatform';
+import {
   calculateTotalFilesSize,
   defaultFileBlobStore,
   filterAndSortFiles,
@@ -166,7 +173,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
     onNotify('info', 'Switched to Browser Storage', 'New uploads will use local IndexedDB.');
   };
 
-  const usingPcFolder = Boolean(dirHandle && dirPermission === 'granted');
+  const usingNativeFolder = isNativeAndroid();
+  const usingPcFolder = !usingNativeFolder && Boolean(dirHandle && dirPermission === 'granted');
 
   useEffect(() => {
     let active = true;
@@ -206,7 +214,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
     const fileArray = Array.from(incoming);
     if (fileArray.length === 0) return;
 
-    if (!usingPcFolder && !blobStore.isAvailable()) {
+    if (!usingNativeFolder && !usingPcFolder && !blobStore.isAvailable()) {
       onNotify(
         'error',
         'Storage Unavailable',
@@ -225,6 +233,27 @@ export const FilesView: React.FC<FilesViewProps> = ({
     for (const file of fileArray) {
       const id = createId('file');
       const now = new Date().toISOString();
+
+      if (usingNativeFolder) {
+        try {
+          const localFileName = await writeBlobToNativeFolder(file.name || 'untitled', file);
+          savedMetadata.push({
+            id,
+            name: file.name || 'untitled',
+            mimeType: file.type || 'application/octet-stream',
+            size: file.size,
+            folderId: targetFolder,
+            tags: [],
+            storageBackend: 'native-folder',
+            localFileName,
+            createdAt: now,
+            updatedAt: now,
+          });
+        } catch {
+          failedCount += 1;
+        }
+        continue;
+      }
 
       if (usingPcFolder && dirHandle) {
         try {
@@ -276,9 +305,11 @@ export const FilesView: React.FC<FilesViewProps> = ({
       onNotify(
         'success',
         savedMetadata.length === 1 ? 'File Uploaded' : `${savedMetadata.length} Files Uploaded`,
-        usingPcFolder && dirHandle
-          ? `Saved directly inside PC folder "${dirHandle.name}" (not synced).`
-          : 'Stored locally on this device (not synced).'
+        usingNativeFolder
+          ? `Saved directly inside phone folder "Documents/${NATIVE_FILES_SUBDIR}" (not synced).`
+          : usingPcFolder && dirHandle
+            ? `Saved directly inside PC folder "${dirHandle.name}" (not synced).`
+            : 'Stored locally on this device (not synced).'
       );
     }
 
@@ -308,6 +339,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
   };
 
   const readStoredBlob = async (file: FileMetadata): Promise<Blob | null> => {
+    if (file.storageBackend === 'native-folder' && file.localFileName) {
+      return readBlobFromNativeFolder(file.localFileName, file.mimeType);
+    }
     if (file.storageBackend === 'local-folder' && file.localFileName) {
       if (!dirHandle || dirPermission !== 'granted') {
         return null;
@@ -363,8 +397,33 @@ export const FilesView: React.FC<FilesViewProps> = ({
           error: null,
           loading: false,
         });
-      } else if (category === 'image' || category === 'pdf') {
+      } else if (category === 'image') {
         const objectUrl = URL.createObjectURL(blob);
+        setPreview({
+          file,
+          category,
+          objectUrl,
+          textContent: null,
+          error: null,
+          loading: false,
+        });
+      } else if (category === 'pdf') {
+        // Security check: verify PDF magic header so spoofed HTML files renamed to .pdf cannot execute
+        const headerText = await blob.slice(0, 5).text();
+        if (!headerText.startsWith('%PDF-')) {
+          setPreview({
+            file,
+            category,
+            objectUrl: null,
+            textContent: null,
+            error:
+              'Blocked unsafe preview: this file does not have a valid PDF header. Download it to inspect safely.',
+            loading: false,
+          });
+          return;
+        }
+        const safePdfBlob = new Blob([blob], { type: 'application/pdf' });
+        const objectUrl = URL.createObjectURL(safePdfBlob);
         setPreview({
           file,
           category,
@@ -430,7 +489,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
     if (!confirmDeleteFile) return;
     const target = confirmDeleteFile;
     setConfirmDeleteFile(null);
-    if (target.storageBackend === 'local-folder' && target.localFileName) {
+    if (target.storageBackend === 'native-folder' && target.localFileName) {
+      await deleteBlobFromNativeFolder(target.localFileName);
+    } else if (target.storageBackend === 'local-folder' && target.localFileName) {
       if (dirHandle && dirPermission === 'granted') {
         const deleted = await deleteFileFromLocalDirectory(dirHandle, target.localFileName);
         if (!deleted) {
@@ -529,12 +590,16 @@ export const FilesView: React.FC<FilesViewProps> = ({
           </div>
           <div className="min-w-0">
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-              {usingPcFolder && dirHandle
-                ? `PC Folder: ${dirHandle.name} • ${files.length} ${files.length === 1 ? 'File' : 'Files'} (${formatFileSize(totalTrackedSize)})`
-                : `${files.length} ${files.length === 1 ? 'File' : 'Files'} • ${formatFileSize(totalTrackedSize)} used`}
+              {usingNativeFolder
+                ? `Phone Folder: Documents/${NATIVE_FILES_SUBDIR} • ${files.length} ${files.length === 1 ? 'File' : 'Files'} (${formatFileSize(totalTrackedSize)})`
+                : usingPcFolder && dirHandle
+                  ? `PC Folder: ${dirHandle.name} • ${files.length} ${files.length === 1 ? 'File' : 'Files'} (${formatFileSize(totalTrackedSize)})`
+                  : `${files.length} ${files.length === 1 ? 'File' : 'Files'} • ${formatFileSize(totalTrackedSize)} used`}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              {usingPcFolder
+              {usingNativeFolder
+                ? `Saved directly to Documents/${NATIVE_FILES_SUBDIR} on your phone using local storage only.`
+                : usingPcFolder
                 ? 'Saved directly to your chosen folder on this PC using your full hard drive space.'
                 : dirHandle && dirPermission !== 'granted'
                   ? `Saved folder "${dirHandle.name}" needs permission after restart. Click Reconnect.`
@@ -759,11 +824,14 @@ export const FilesView: React.FC<FilesViewProps> = ({
                           <span className="uppercase text-[11px]">
                             {getFileCategory(file.mimeType, file.name)}
                           </span>
-                          {file.storageBackend === 'local-folder' && (
+                          {(file.storageBackend === 'local-folder' ||
+                            file.storageBackend === 'native-folder') && (
                             <>
                               <span>•</span>
                               <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 text-[10px] font-medium">
-                                PC Folder
+                                {file.storageBackend === 'native-folder'
+                                  ? 'Phone Folder'
+                                  : 'PC Folder'}
                               </span>
                             </>
                           )}
@@ -885,6 +953,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <iframe
                 src={preview.objectUrl}
                 title={preview.file.name}
+                referrerPolicy="no-referrer"
                 className="w-full h-[65vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
               />
             )}

@@ -9,6 +9,7 @@ import {
   Loader2,
   MessageSquarePlus,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -27,6 +28,11 @@ import {
   formatMessageTimestamp,
   sortConversations,
 } from '../lib/ai';
+import {
+  DEFAULT_BYOK_MODELS,
+  type ByokAiConfig,
+  type ByokProviderId,
+} from '../lib/byokAi';
 import { Modal } from './Modal';
 
 interface AiViewProps {
@@ -40,6 +46,8 @@ interface AiViewProps {
   onNavigateSource?: (view: AppView) => void;
   isLoading?: boolean;
   providerLabel?: string;
+  byokConfig?: ByokAiConfig;
+  onSaveByokConfig?: (config: ByokAiConfig) => void;
 }
 
 const SOURCE_KIND_META: Partial<
@@ -64,6 +72,8 @@ export const AiView: React.FC<AiViewProps> = ({
   onNavigateSource,
   isLoading = false,
   providerLabel = 'Local Offline AI',
+  byokConfig,
+  onSaveByokConfig,
 }) => {
   const sortedConversations = useMemo(
     () => sortConversations(conversations),
@@ -83,6 +93,12 @@ export const AiView: React.FC<AiViewProps> = ({
 
   // Delete Confirmation Modal state
   const [confirmDeleteConv, setConfirmDeleteConv] = useState<AiConversation | null>(null);
+
+  // AI Provider Settings Modal state (optional BYOK Gemini / Groq)
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cfgProvider, setCfgProvider] = useState<ByokProviderId>(byokConfig?.provider ?? 'local');
+  const [cfgApiKey, setCfgApiKey] = useState(byokConfig?.apiKey ?? '');
+  const [cfgModel, setCfgModel] = useState(byokConfig?.model ?? '');
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -259,14 +275,31 @@ export const AiView: React.FC<AiViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleNewConversation}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl accent-bg text-white text-xs sm:text-sm font-medium self-start sm:self-auto"
-        >
-          <MessageSquarePlus className="w-4 h-4" />
-          <span>New Conversation</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {onSaveByokConfig && (
+            <button
+              type="button"
+              onClick={() => {
+                setCfgProvider(byokConfig?.provider ?? 'local');
+                setCfgApiKey(byokConfig?.apiKey ?? '');
+                setCfgModel(byokConfig?.model ?? '');
+                setSettingsOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Settings className="w-4 h-4" />
+              <span>AI Settings</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleNewConversation}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl accent-bg text-white text-xs sm:text-sm font-medium"
+          >
+            <MessageSquarePlus className="w-4 h-4" />
+            <span>New Conversation</span>
+          </button>
+        </div>
       </div>
 
       {/* Offline & Privacy Guarantee Banner */}
@@ -505,6 +538,118 @@ export const AiView: React.FC<AiViewProps> = ({
               className="px-4 py-2 rounded-xl accent-bg text-white text-sm font-medium"
             >
               Save
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* AI Provider Settings Modal */}
+      <Modal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="AI Assistant Provider"
+        description="Use Local Offline AI (default) or optionally connect your own free Gemini / Groq API key. Key stays on this device only and is never synced."
+        maxWidthClass="max-w-md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSaveByokConfig?.({
+              provider: cfgProvider,
+              apiKey: cfgApiKey.trim(),
+              model: cfgModel.trim(),
+            });
+            setSettingsOpen(false);
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+              Mode
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'local', label: 'Local Offline' },
+                  { id: 'gemini', label: 'Gemini' },
+                  { id: 'groq', label: 'Groq' },
+                ] as { id: ByokProviderId; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setCfgProvider(opt.id);
+                    if (opt.id !== 'local' && !cfgModel) {
+                      setCfgModel(DEFAULT_BYOK_MODELS[opt.id]);
+                    }
+                  }}
+                  className={`py-2 rounded-lg text-xs font-medium transition-colors ${
+                    cfgProvider === opt.id
+                      ? 'accent-bg text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {cfgProvider !== 'local' && (
+            <>
+              <div>
+                <label
+                  htmlFor="ai-api-key"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  {cfgProvider === 'gemini' ? 'Google Gemini API Key' : 'Groq API Key'}
+                </label>
+                <input
+                  id="ai-api-key"
+                  type="password"
+                  value={cfgApiKey}
+                  onChange={(e) => setCfgApiKey(e.target.value)}
+                  placeholder={cfgProvider === 'gemini' ? 'AIza...' : 'gsk_...'}
+                  autoComplete="off"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Stored only in this browser&apos;s localStorage. Private Vault data is never sent.
+                </p>
+              </div>
+              <div>
+                <label
+                  htmlFor="ai-model-name"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  Model (Optional)
+                </label>
+                <input
+                  id="ai-model-name"
+                  type="text"
+                  value={cfgModel}
+                  onChange={(e) => setCfgModel(e.target.value)}
+                  placeholder={DEFAULT_BYOK_MODELS[cfgProvider]}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+                />
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl accent-bg text-white text-sm font-medium"
+            >
+              Save AI Settings
             </button>
           </div>
         </form>

@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   Banknote,
+  Bell,
+  BellRing,
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -12,6 +16,7 @@ import {
   PieChart,
   PiggyBank,
   Plus,
+  Repeat,
   Search,
   Trash2,
   TrendingUp,
@@ -22,9 +27,11 @@ import type {
   FinanceOpeningBalances,
   FinanceTransaction,
   PaymentMode,
+  RecurringBill,
   TransactionType,
 } from '../types/workspace';
 import {
+  BILL_CATEGORIES,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   calculateIncomeVsExpenseSeries,
@@ -35,14 +42,18 @@ import {
   filterTransactionsByDateRange,
   formatCurrency,
   formatMonthLabel,
+  formatTransferDirection,
+  getBillStatusForMonth,
   getMonthKey,
   getMonthlyTransactions,
   getTransactionNotes,
   getTransactionPaymentMode,
   getTransactionTitle,
+  getTransactionToPaymentMode,
   normalizeOpeningBalances,
   shiftMonthKey,
 } from '../lib/finance';
+import { formatTime12h } from '../lib/reminders';
 import { getTodayKey } from '../lib/storage';
 import { Modal } from './Modal';
 
@@ -52,8 +63,21 @@ export type TransactionInput = {
   amount: number;
   type: TransactionType;
   paymentMode: PaymentMode;
+  toPaymentMode?: PaymentMode;
   category: string;
   date: string;
+  notes: string;
+};
+
+export type RecurringBillInput = {
+  id?: string;
+  title: string;
+  amount: number;
+  category: string;
+  paymentMode: PaymentMode;
+  dueDay: number;
+  reminderTime: string | null;
+  reminderEnabled: boolean;
   notes: string;
 };
 
@@ -63,12 +87,16 @@ interface FinanceViewProps {
   transactions: FinanceTransaction[];
   currency: string;
   openingBalances?: FinanceOpeningBalances;
+  recurringBills?: RecurringBill[];
   autoOpenNewTransaction: boolean;
   onConsumeAutoOpenNewTransaction: () => void;
   onSaveTransaction: (tx: TransactionInput) => void;
   onDeleteTransaction: (txId: string) => void;
   onChangeCurrency: (currency: string) => void;
   onSaveOpeningBalances?: (balances: FinanceOpeningBalances) => void;
+  onSaveRecurringBill?: (bill: RecurringBillInput) => void;
+  onDeleteRecurringBill?: (billId: string) => void;
+  onMarkBillPaid?: (bill: RecurringBill) => void;
 }
 
 const CURRENCY_OPTIONS = ['$', '₹', '€', '£'];
@@ -83,12 +111,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   transactions,
   currency,
   openingBalances,
+  recurringBills = [],
   autoOpenNewTransaction,
   onConsumeAutoOpenNewTransaction,
   onSaveTransaction,
   onDeleteTransaction,
   onChangeCurrency,
   onSaveOpeningBalances,
+  onSaveRecurringBill,
+  onDeleteRecurringBill,
+  onMarkBillPaid,
 }) => {
   const currentMonthKey = getMonthKey();
   const todayKey = getTodayKey();
@@ -109,12 +141,26 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
   const [txType, setTxType] = useState<TransactionType>('expense');
   const [txPaymentMode, setTxPaymentMode] = useState<PaymentMode>('online');
+  const [txToPaymentMode, setTxToPaymentMode] = useState<PaymentMode>('cash');
   const [txTitle, setTxTitle] = useState('');
   const [txAmount, setTxAmount] = useState('');
   const [txCategory, setTxCategory] = useState('Food');
   const [txDate, setTxDate] = useState(todayKey);
   const [txNotes, setTxNotes] = useState('');
   const [txError, setTxError] = useState<string | null>(null);
+
+  // Recurring Bill / EMI modal state
+  const [billModalOpen, setBillModalOpen] = useState(false);
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
+  const [billTitle, setBillTitle] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billCategory, setBillCategory] = useState(BILL_CATEGORIES[0]);
+  const [billPaymentMode, setBillPaymentMode] = useState<PaymentMode>('online');
+  const [billDueDay, setBillDueDay] = useState('5');
+  const [billReminderTime, setBillReminderTime] = useState('09:00');
+  const [billReminderEnabled, setBillReminderEnabled] = useState(true);
+  const [billNotes, setBillNotes] = useState('');
+  const [billError, setBillError] = useState<string | null>(null);
 
   // Opening balances modal state
   const [balancesModalOpen, setBalancesModalOpen] = useState(false);
@@ -175,7 +221,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return periodTransactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
-      if (accountFilter !== 'all' && getTransactionPaymentMode(tx) !== accountFilter) return false;
+      if (accountFilter !== 'all') {
+        const matchesFrom = getTransactionPaymentMode(tx) === accountFilter;
+        const matchesTo =
+          tx.type === 'transfer' && getTransactionToPaymentMode(tx) === accountFilter;
+        if (!matchesFrom && !matchesTo) return false;
+      }
       if (categoryFilter !== 'all' && tx.category !== categoryFilter) return false;
       if (!q) return true;
       const modeText = getTransactionPaymentMode(tx) === 'cash' ? 'cash' : 'online bank upi';
@@ -223,9 +274,22 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setEditingTxId(null);
     setTxType(presetType);
     setTxPaymentMode(presetMode);
-    setTxTitle('');
+    setTxToPaymentMode(presetMode === 'online' ? 'cash' : 'online');
+    setTxTitle(
+      presetType === 'transfer'
+        ? presetMode === 'online'
+          ? 'ATM Withdrawal'
+          : 'Cash Deposit'
+        : ''
+    );
     setTxAmount('');
-    setTxCategory(presetType === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]);
+    setTxCategory(
+      presetType === 'transfer'
+        ? 'Transfer'
+        : presetType === 'income'
+          ? INCOME_CATEGORIES[0]
+          : EXPENSE_CATEGORIES[0]
+    );
     setTxDate(
       dateFilterMode === 'month' && selectedMonth !== currentMonthKey
         ? `${selectedMonth}-01`
@@ -239,7 +303,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const openEditTransactionModal = (tx: FinanceTransaction) => {
     setEditingTxId(tx.id);
     setTxType(tx.type);
-    setTxPaymentMode(getTransactionPaymentMode(tx));
+    const fromMode = getTransactionPaymentMode(tx);
+    setTxPaymentMode(fromMode);
+    setTxToPaymentMode(getTransactionToPaymentMode(tx));
     setTxTitle(getTransactionTitle(tx));
     setTxAmount(String(tx.amount));
     setTxCategory(tx.category);
@@ -247,6 +313,34 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setTxNotes(getTransactionNotes(tx));
     setTxError(null);
     setTxModalOpen(true);
+  };
+
+  const openNewBillModal = () => {
+    setEditingBillId(null);
+    setBillTitle('');
+    setBillAmount('');
+    setBillCategory(BILL_CATEGORIES[0]);
+    setBillPaymentMode('online');
+    setBillDueDay('5');
+    setBillReminderTime('09:00');
+    setBillReminderEnabled(true);
+    setBillNotes('');
+    setBillError(null);
+    setBillModalOpen(true);
+  };
+
+  const openEditBillModal = (bill: RecurringBill) => {
+    setEditingBillId(bill.id);
+    setBillTitle(bill.title);
+    setBillAmount(String(bill.amount));
+    setBillCategory(bill.category);
+    setBillPaymentMode(bill.paymentMode);
+    setBillDueDay(String(bill.dueDay));
+    setBillReminderTime(bill.reminderTime ?? '09:00');
+    setBillReminderEnabled(bill.reminderEnabled);
+    setBillNotes(bill.notes ?? '');
+    setBillError(null);
+    setBillModalOpen(true);
   };
 
   const openBalancesModal = () => {
@@ -287,11 +381,44 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       amount,
       type: txType,
       paymentMode: txPaymentMode,
-      category: txCategory.trim() || 'Other',
+      toPaymentMode: txType === 'transfer' ? txToPaymentMode : undefined,
+      category: txType === 'transfer' ? 'Transfer' : txCategory.trim() || 'Other',
       date: txDate,
       notes: txNotes.trim(),
     });
     setTxModalOpen(false);
+  };
+
+  const handleBillSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setBillError(null);
+    const title = billTitle.trim();
+    const amount = Number(billAmount);
+    const dueDay = Number(billDueDay);
+    if (!title) {
+      setBillError('Bill / EMI title is required.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setBillError('Enter a valid amount greater than 0.');
+      return;
+    }
+    if (!Number.isFinite(dueDay) || dueDay < 1 || dueDay > 31) {
+      setBillError('Due day must be between 1 and 31.');
+      return;
+    }
+    onSaveRecurringBill?.({
+      id: editingBillId ?? undefined,
+      title,
+      amount,
+      category: billCategory,
+      paymentMode: billPaymentMode,
+      dueDay: Math.floor(dueDay),
+      reminderTime: billReminderTime || '09:00',
+      reminderEnabled: billReminderEnabled,
+      notes: billNotes.trim(),
+    });
+    setBillModalOpen(false);
   };
 
   const handleBalancesSubmit = (e: React.FormEvent) => {
@@ -590,6 +717,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           >
             <ArrowDownRight className="w-3.5 h-3.5" />
             <span>Quick Expense</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewTransactionModal('transfer', 'online')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-xs font-medium transition-colors"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Transfer</span>
           </button>
         </div>
       </div>
@@ -947,6 +1082,124 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </section>
       </div>
 
+      {/* Recurring Bills & EMIs Section */}
+      {onSaveRecurringBill && (
+        <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-7 h-7 rounded-lg accent-soft-bg accent-text flex items-center justify-center shrink-0">
+                <Repeat className="w-3.5 h-3.5" />
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Recurring Bills &amp; EMIs ({recurringBills.length})
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Monthly rent, recharge, SIP &amp; EMI reminders with one-click Mark Paid.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={openNewBillModal}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Bill / EMI</span>
+            </button>
+          </div>
+
+          {recurringBills.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 px-4 py-3 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+              <span>No monthly bills or EMIs scheduled yet.</span>
+              <span className="text-[11px] text-slate-400">Alerts fire automatically on the due day.</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {[...recurringBills]
+                .sort((a, b) => a.dueDay - b.dueDay)
+                .map((bill) => {
+                  const statusInfo = getBillStatusForMonth(bill);
+                  const badgeClass =
+                    statusInfo.status === 'paid'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : statusInfo.status === 'overdue'
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                        : statusInfo.status === 'due_today'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
+
+                  return (
+                    <div
+                      key={bill.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {bill.title}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${badgeClass}`}>
+                            {statusInfo.label}
+                          </span>
+                          {bill.reminderEnabled && statusInfo.status !== 'paid' && (
+                            <span
+                              title={`Reminder at ${formatTime12h(bill.reminderTime) || '9:00 AM'}`}
+                              className="inline-flex items-center text-indigo-500 dark:text-indigo-400"
+                            >
+                              <BellRing className="w-3 h-3" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                            {formatCurrency(bill.amount, currency)}
+                          </span>
+                          <span>•</span>
+                          <span>{bill.category}</span>
+                          <span>•</span>
+                          <span>{bill.paymentMode === 'cash' ? 'Cash' : 'Bank'}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {statusInfo.status !== 'paid' && onMarkBillPaid && (
+                          <button
+                            type="button"
+                            onClick={() => onMarkBillPaid(bill)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-medium transition-colors"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Mark Paid</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditBillModal(bill)}
+                          aria-label={`Edit bill ${bill.title}`}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        {onDeleteRecurringBill && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteRecurringBill(bill.id)}
+                            aria-label={`Delete bill ${bill.title}`}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Transaction History (Default: ALL transactions across all dates!) */}
       <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
@@ -972,7 +1225,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800">
-              {(['all', 'income', 'expense'] as const).map((t) => (
+              {(['all', 'income', 'expense', 'transfer'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -1062,6 +1315,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             {filteredTransactions.map((tx) => {
               const title = getTransactionTitle(tx);
               const notes = getTransactionNotes(tx);
+              const isTransfer = tx.type === 'transfer';
               const isIncome = tx.type === 'income';
               const mode = getTransactionPaymentMode(tx);
               const isCash = mode === 'cash';
@@ -1074,12 +1328,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <span
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isIncome
-                          ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        isTransfer
+                          ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                          : isIncome
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {isIncome ? (
+                      {isTransfer ? (
+                        <ArrowLeftRight className="w-4 h-4" />
+                      ) : isIncome ? (
                         <ArrowUpRight className="w-4 h-4" />
                       ) : (
                         <ArrowDownRight className="w-4 h-4" />
@@ -1090,16 +1348,23 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {title}
                         </span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                            isCash
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                              : 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
-                          }`}
-                        >
-                          {isCash ? <Banknote className="w-3 h-3" /> : <Landmark className="w-3 h-3" />}
-                          {isCash ? 'Cash' : 'Online / Bank'}
-                        </span>
+                        {isTransfer ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                            <ArrowLeftRight className="w-3 h-3" />
+                            {formatTransferDirection(tx)}
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                              isCash
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                            }`}
+                          >
+                            {isCash ? <Banknote className="w-3 h-3" /> : <Landmark className="w-3 h-3" />}
+                            {isCash ? 'Cash' : 'Online / Bank'}
+                          </span>
+                        )}
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                           {tx.category}
                         </span>
@@ -1116,12 +1381,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-12 sm:pl-0">
                     <span
                       className={`text-sm font-bold tabular-nums ${
-                        isIncome
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-rose-600 dark:text-rose-400'
+                        isTransfer
+                          ? 'text-indigo-600 dark:text-indigo-400'
+                          : isIncome
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {isIncome ? '+' : '-'}
+                      {isTransfer ? '⇄ ' : isIncome ? '+' : '-'}
                       {formatCurrency(tx.amount, currency)}
                     </span>
 
@@ -1161,14 +1428,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       >
         <form onSubmit={handleTransactionSubmit} className="space-y-4">
           {/* Type Switcher */}
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => {
                 setTxType('expense');
                 setTxCategory(EXPENSE_CATEGORIES[0]);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+              className={`inline-flex items-center justify-center gap-1 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
                 txType === 'expense'
                   ? 'bg-rose-500 text-white shadow-xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -1183,7 +1450,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 setTxType('income');
                 setTxCategory(INCOME_CATEGORIES[0]);
               }}
-              className={`inline-flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+              className={`inline-flex items-center justify-center gap-1 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
                 txType === 'income'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -1192,40 +1459,103 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               <ArrowUpRight className="w-4 h-4" />
               <span>Income</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTxType('transfer');
+                setTxCategory('Transfer');
+                setTxPaymentMode('online');
+                setTxToPaymentMode('cash');
+                if (!txTitle.trim()) setTxTitle('ATM Withdrawal');
+              }}
+              className={`inline-flex items-center justify-center gap-1 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                txType === 'transfer'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <ArrowLeftRight className="w-4 h-4" />
+              <span>Transfer</span>
+            </button>
           </div>
 
-          {/* Account / Payment Mode Switcher */}
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-              Account / Mode
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setTxPaymentMode('online')}
-                className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
-                  txPaymentMode === 'online'
-                    ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Landmark className="w-4 h-4" />
-                <span>Online / Bank</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTxPaymentMode('cash')}
-                className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
-                  txPaymentMode === 'cash'
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Banknote className="w-4 h-4" />
-                <span>Cash</span>
-              </button>
+          {/* Account / Payment Mode Switcher or Transfer Direction */}
+          {txType === 'transfer' ? (
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                Transfer Direction
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTxPaymentMode('online');
+                    setTxToPaymentMode('cash');
+                    if (!txTitle.trim() || txTitle === 'Cash Deposit') setTxTitle('ATM Withdrawal');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                    txPaymentMode === 'online'
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Landmark className="w-3.5 h-3.5" />
+                  <span>Bank → Cash</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTxPaymentMode('cash');
+                    setTxToPaymentMode('online');
+                    if (!txTitle.trim() || txTitle === 'ATM Withdrawal') setTxTitle('Cash Deposit');
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                    txPaymentMode === 'cash'
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                  <span>Cash → Bank</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Moves balance between Bank &amp; Cash — does not count as Income or Expense.
+              </p>
             </div>
-          </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                Account / Mode
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTxPaymentMode('online')}
+                  className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                    txPaymentMode === 'online'
+                      ? 'border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Landmark className="w-4 h-4" />
+                  <span>Online / Bank</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTxPaymentMode('cash')}
+                  className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                    txPaymentMode === 'cash'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Banknote className="w-4 h-4" />
+                  <span>Cash</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Prominent Amount Input + Quick Amount Chips */}
           <div className="space-y-2">
@@ -1289,28 +1619,30 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="tx-category"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
-              >
-                Category
-              </label>
-              <select
-                id="tx-category"
-                value={txCategory}
-                onChange={(e) => setTxCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
-              >
-                {categoryChoices.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {txType !== 'transfer' && (
+              <div>
+                <label
+                  htmlFor="tx-category"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  Category
+                </label>
+                <select
+                  id="tx-category"
+                  value={txCategory}
+                  onChange={(e) => setTxCategory(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+                >
+                  {categoryChoices.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <div>
+            <div className={txType === 'transfer' ? 'sm:col-span-2' : ''}>
               <label
                 htmlFor="tx-date"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
@@ -1362,10 +1694,20 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             <button
               type="submit"
               className={`px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-semibold transition-colors ${
-                txType === 'income' ? 'bg-emerald-600 hover:bg-emerald-700' : 'accent-bg'
+                txType === 'income'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : txType === 'transfer'
+                    ? 'bg-indigo-600 hover:bg-indigo-700'
+                    : 'accent-bg'
               }`}
             >
-              {editingTxId ? 'Save Changes' : txType === 'income' ? 'Add Income' : 'Add Expense'}
+              {editingTxId
+                ? 'Save Changes'
+                : txType === 'income'
+                  ? 'Add Income'
+                  : txType === 'transfer'
+                    ? 'Save Transfer'
+                    : 'Add Expense'}
             </button>
           </div>
         </form>
@@ -1437,6 +1779,179 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               className="px-4 py-2 rounded-xl accent-bg text-white text-sm font-medium"
             >
               Save Balances
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Recurring Bill / EMI Modal */}
+      <Modal
+        open={billModalOpen}
+        onClose={() => setBillModalOpen(false)}
+        title={editingBillId ? 'Edit Recurring Bill / EMI' : 'Add Recurring Bill / EMI'}
+        description="Set monthly due day & reminder time for rent, recharge, SIP, or EMIs."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleBillSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="bill-title"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+            >
+              Title
+            </label>
+            <input
+              id="bill-title"
+              type="text"
+              required
+              value={billTitle}
+              onChange={(e) => setBillTitle(e.target.value)}
+              placeholder="e.g., Home Rent, Mobile Recharge, Car EMI"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="bill-amount"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Amount ({currency})
+              </label>
+              <input
+                id="bill-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={billAmount}
+                onChange={(e) => setBillAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm font-semibold tabular-nums accent-ring"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="bill-due-day"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Due Day (1–31)
+              </label>
+              <input
+                id="bill-due-day"
+                type="number"
+                min="1"
+                max="31"
+                required
+                value={billDueDay}
+                onChange={(e) => setBillDueDay(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm font-semibold tabular-nums accent-ring"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="bill-category"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Category
+              </label>
+              <select
+                id="bill-category"
+                value={billCategory}
+                onChange={(e) => setBillCategory(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+              >
+                {BILL_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="bill-account"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Account
+              </label>
+              <select
+                id="bill-account"
+                value={billPaymentMode}
+                onChange={(e) => setBillPaymentMode(e.target.value as PaymentMode)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+              >
+                <option value="online">Online / Bank</option>
+                <option value="cash">Cash</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <input
+              type="time"
+              aria-label="Bill reminder time"
+              value={billReminderTime}
+              onChange={(e) => setBillReminderTime(e.target.value)}
+              className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-xs text-slate-700 dark:text-slate-200 accent-ring"
+            />
+            <button
+              type="button"
+              onClick={() => setBillReminderEnabled((v) => !v)}
+              aria-pressed={billReminderEnabled}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                billReminderEnabled
+                  ? 'border-transparent accent-soft-bg accent-text'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {billReminderEnabled ? <BellRing className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              <span>{billReminderEnabled ? 'Reminder On' : 'Reminder Off'}</span>
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="bill-notes"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+            >
+              Notes (Optional)
+            </label>
+            <input
+              id="bill-notes"
+              type="text"
+              value={billNotes}
+              onChange={(e) => setBillNotes(e.target.value)}
+              placeholder="UPI autopay, policy number, etc."
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm accent-ring"
+            />
+          </div>
+
+          {billError && (
+            <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {billError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBillModalOpen(false)}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-xl accent-bg text-white text-sm font-medium"
+            >
+              {editingBillId ? 'Save Changes' : 'Save Bill'}
             </button>
           </div>
         </form>

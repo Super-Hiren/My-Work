@@ -11,11 +11,15 @@ import {
   CheckSquare,
   Square,
   Calendar,
+  Bell,
+  BellRing,
+  Clock,
   Tag,
   X,
 } from 'lucide-react';
 import type { ChecklistItem, Folder, Note } from '../types/workspace';
-import { createId, formatDueBadge } from '../lib/storage';
+import { createId, getTodayKey } from '../lib/storage';
+import { formatTaskDueWithTime, formatTime12h } from '../lib/reminders';
 import { Modal } from './Modal';
 
 interface NotesHubViewProps {
@@ -97,6 +101,8 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
   const [noteTagsInput, setNoteTagsInput] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [noteDueDate, setNoteDueDate] = useState('');
+  const [noteDueTime, setNoteDueTime] = useState('');
+  const [noteReminderEnabled, setNoteReminderEnabled] = useState(false);
   const [notePinned, setNotePinned] = useState(false);
   const [noteChecklist, setNoteChecklist] = useState<ChecklistItem[]>([]);
   const [newChecklistText, setNewChecklistText] = useState('');
@@ -130,6 +136,8 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
     setNoteTagsInput('');
     setNoteBody('');
     setNoteDueDate('');
+    setNoteDueTime('');
+    setNoteReminderEnabled(false);
     setNotePinned(selectedFolderId === 'pinned');
     setNoteChecklist([]);
     setNewChecklistText('');
@@ -143,6 +151,8 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
     setNoteTagsInput(note.tags.join(', '));
     setNoteBody(note.body);
     setNoteDueDate(note.dueDate ?? '');
+    setNoteDueTime(note.dueTime ?? '');
+    setNoteReminderEnabled(Boolean(note.reminderEnabled && note.dueDate));
     setNotePinned(note.pinned);
     setNoteChecklist(note.checklist.map((c) => ({ ...c })));
     setNewChecklistText('');
@@ -207,6 +217,10 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
       .map((t) => t.trim().replace(/^#/, ''))
       .filter(Boolean);
 
+    const cleanDueDate = noteDueDate || null;
+    const cleanDueTime = cleanDueDate && noteDueTime ? noteDueTime : null;
+    const cleanReminderEnabled = Boolean(cleanDueDate && noteReminderEnabled);
+
     onSaveNote({
       id: editingNoteId ?? undefined,
       title: noteTitle.trim() || 'Untitled Memory',
@@ -215,7 +229,9 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
       body: noteBody,
       checklist: noteChecklist,
       pinned: notePinned,
-      dueDate: noteDueDate || null,
+      dueDate: cleanDueDate,
+      dueTime: cleanDueTime,
+      reminderEnabled: cleanReminderEnabled,
     });
     setNoteModalOpen(false);
   };
@@ -441,7 +457,13 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredNotes.map((note) => {
                 const folder = folderMap.get(note.folderId);
-                const due = note.dueDate ? formatDueBadge(note.dueDate) : null;
+                const due = note.dueDate ? formatTaskDueWithTime(note.dueDate, note.dueTime) : null;
+                const hasActiveReminder = Boolean(
+                  note.reminderEnabled && note.dueDate && !note.reminderNotifiedAt
+                );
+                const wasReminded = Boolean(
+                  note.reminderEnabled && note.dueDate && note.reminderNotifiedAt
+                );
 
                 return (
                   <article
@@ -464,6 +486,19 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
                           >
                             <Calendar className="w-3 h-3" />
                             {due.text}
+                          </span>
+                        )}
+                        {hasActiveReminder && (
+                          <span
+                            title={`Reminder set for ${note.dueDate} at ${formatTime12h(note.dueTime) || '9:00 AM'}`}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md accent-soft-bg accent-text"
+                          >
+                            <BellRing className="w-3 h-3" />
+                          </span>
+                        )}
+                        {wasReminded && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            Reminded
                           </span>
                         )}
                       </div>
@@ -617,10 +652,69 @@ export const NotesHubView: React.FC<NotesHubViewProps> = ({
               </label>
               <input
                 type="date"
+                aria-label="Note reminder date"
                 value={noteDueDate}
-                onChange={(e) => setNoteDueDate(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setNoteDueDate(next);
+                  if (!next) {
+                    setNoteDueTime('');
+                    setNoteReminderEnabled(false);
+                  }
+                }}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-slate-100 accent-ring"
               />
+            </div>
+
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Clock className="w-3.5 h-3.5" />
+                <input
+                  type="time"
+                  aria-label="Note reminder time"
+                  value={noteDueTime}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setNoteDueTime(next);
+                    if (next) {
+                      if (!noteDueDate) setNoteDueDate(getTodayKey());
+                      setNoteReminderEnabled(true);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-xs text-slate-900 dark:text-slate-100 accent-ring"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (noteReminderEnabled) {
+                    setNoteReminderEnabled(false);
+                  } else {
+                    if (!noteDueDate) setNoteDueDate(getTodayKey());
+                    if (!noteDueTime) setNoteDueTime('09:00');
+                    setNoteReminderEnabled(true);
+                  }
+                }}
+                aria-pressed={noteReminderEnabled}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                  noteReminderEnabled
+                    ? 'border-transparent accent-soft-bg accent-text'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {noteReminderEnabled ? (
+                  <BellRing className="w-3.5 h-3.5" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5" />
+                )}
+                <span>{noteReminderEnabled ? 'Reminder On' : 'Remind Me'}</span>
+              </button>
+              {noteReminderEnabled && noteDueDate && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Alert: {formatTaskDueWithTime(noteDueDate, noteDueTime || '09:00').text}
+                </span>
+              )}
             </div>
 
             <div className="sm:col-span-2">
