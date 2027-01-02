@@ -53,6 +53,7 @@ import { disableAppLock, loadAppLockConfig, type AppLockConfig } from './lib/app
 import {
   loadAutoBackupConfig,
   runAutoBackup,
+  writeBackupJsonToAndroid,
   type AutoBackupConfig,
 } from './lib/autoBackup';
 import { FinanceView, type RecurringBillInput, type TransactionInput } from './components/FinanceView';
@@ -91,6 +92,7 @@ import {
 import {
   configureNativeStatusBar,
   fireNativeTestNotification,
+  isNativeAndroid,
   isNativePlatform,
   requestNativeNotificationPermission,
   syncNativeScheduledReminders,
@@ -1470,6 +1472,27 @@ export const App: React.FC = () => {
     };
     setWorkspace(updatedWorkspace);
     const payload = buildBackupPayload(updatedWorkspace, encryptedVault);
+
+    if (isNativeAndroid()) {
+      void writeBackupJsonToAndroid(
+        payload,
+        autoBackupConfigRef.current.keepLatestCopy,
+        getTodayKey(),
+        autoBackupConfigRef.current.androidSubdir
+      )
+        .then(({ fileName, folderPath }) => {
+          pushToast('success', 'Backup Saved', `Saved ${fileName} to ${folderPath}`);
+        })
+        .catch((err) => {
+          pushToast(
+            'error',
+            'Backup Failed',
+            err instanceof Error ? err.message : 'Could not save backup to phone Documents folder.'
+          );
+        });
+      return;
+    }
+
     downloadBackupJson(payload);
     pushToast('success', 'Backup Exported', 'Saved locally with encrypted vault.');
   };

@@ -140,13 +140,13 @@ describe('MobileBottomNav UI', () => {
       );
     });
 
-    const fuelTab = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button')).find(
-      (b) => b.textContent?.trim() === 'Fuel'
+    const marketsTab = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button')).find(
+      (b) => b.textContent?.trim() === 'Markets'
     )!;
     act(() => {
-      fuelTab.click();
+      marketsTab.click();
     });
-    expect(onSelectView).toHaveBeenCalledWith('fuel');
+    expect(onSelectView).toHaveBeenCalledWith('markets');
 
     const fab = container.querySelector<HTMLButtonElement>('button[aria-label="Quick add"]')!;
     act(() => {

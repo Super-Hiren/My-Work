@@ -31,6 +31,7 @@ import {
   pickBackupDirectory,
   queryDirectoryPermission,
   requestDirectoryPermission,
+  sanitizeAndroidBackupSubdir,
   saveAutoBackupConfig,
   type AutoBackupConfig,
   type DirectoryPermissionState,
@@ -620,7 +621,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {nativeAndroid
-                    ? `Saves 1 encrypted JSON backup daily to Documents/${ANDROID_BACKUP_SUBDIR}.`
+                    ? `Saves 1 encrypted JSON backup daily to Documents/${sanitizeAndroidBackupSubdir(autoBackupConfig.androidSubdir)}.`
                     : 'Pick your Google Drive for Desktop folder (e.g. G:\\My Drive\\MySpaceOS-Backups) to save 1 backup every day automatically.'}
                 </p>
               </div>
@@ -651,7 +652,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="min-w-0 text-xs">
                   <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
                     {nativeAndroid
-                      ? `Phone Folder: Documents/${ANDROID_BACKUP_SUBDIR}`
+                      ? `Phone Folder: Documents/${sanitizeAndroidBackupSubdir(autoBackupConfig.androidSubdir)}`
                       : backupDirHandle
                         ? `Folder: ${backupDirHandle.name}`
                         : autoBackupConfig.fallbackDownload
@@ -713,6 +714,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
             </div>
+
+            {nativeAndroid && (
+              <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
+                <label
+                  htmlFor="android-backup-subdir"
+                  className="block text-[11px] font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Change Phone Backup Folder (inside Documents/)
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono text-slate-400 shrink-0">Documents/</span>
+                  <input
+                    id="android-backup-subdir"
+                    type="text"
+                    value={autoBackupConfig.androidSubdir ?? ANDROID_BACKUP_SUBDIR}
+                    onChange={(e) =>
+                      updateAutoCfg({ androidSubdir: e.target.value })
+                    }
+                    onBlur={(e) =>
+                      updateAutoCfg({
+                        androidSubdir: sanitizeAndroidBackupSubdir(e.target.value),
+                      })
+                    }
+                    placeholder={ANDROID_BACKUP_SUBDIR}
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono accent-ring"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
               <label className="inline-flex items-center gap-2 cursor-pointer">

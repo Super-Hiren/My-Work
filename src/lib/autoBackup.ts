@@ -17,12 +17,27 @@ const BACKUP_DIR_STORE = 'handles';
 const BACKUP_DIR_KEY = 'daily_backup_folder';
 export const ANDROID_BACKUP_SUBDIR = 'MySpaceOS/Backups';
 
+/**
+ * Normalizes a user-chosen subfolder path inside Android's Documents directory.
+ * Rejects path traversal segments (`..`) and unsafe filename characters.
+ */
+export function sanitizeAndroidBackupSubdir(raw?: string | null): string {
+  const cleaned = (raw ?? '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim().replace(/[<>:"|?*\x00-\x1f]/g, ''))
+    .filter((seg) => seg.length > 0 && seg !== '.' && seg !== '..')
+    .join('/');
+  return cleaned || ANDROID_BACKUP_SUBDIR;
+}
+
 export type AutoBackupTarget = 'pc-folder' | 'android-folder' | 'download';
 
 export interface AutoBackupConfig {
   enabled: boolean;
   keepLatestCopy: boolean;
   fallbackDownload: boolean; // If no folder handle (e.g. mobile web), auto-download JSON once/day
+  androidSubdir?: string; // Custom subfolder inside Documents/ on Android APK
   lastAutoBackupDate: string | null; // YYYY-MM-DD
   lastAutoBackupAt: string | null; // ISO timestamp
   lastFolderName: string | null;
@@ -58,6 +73,7 @@ export function createDefaultAutoBackupConfig(): AutoBackupConfig {
     enabled: false,
     keepLatestCopy: true,
     fallbackDownload: false,
+    androidSubdir: ANDROID_BACKUP_SUBDIR,
     lastAutoBackupDate: null,
     lastAutoBackupAt: null,
     lastFolderName: null,
@@ -75,6 +91,7 @@ export function loadAutoBackupConfig(): AutoBackupConfig {
       enabled: Boolean(parsed.enabled),
       keepLatestCopy: parsed.keepLatestCopy !== false,
       fallbackDownload: Boolean(parsed.fallbackDownload),
+      androidSubdir: sanitizeAndroidBackupSubdir(parsed.androidSubdir),
       lastAutoBackupDate:
         typeof parsed.lastAutoBackupDate === 'string' ? parsed.lastAutoBackupDate : null,
       lastAutoBackupAt:
@@ -221,12 +238,14 @@ export async function writeBackupJsonToDirectory(
 export async function writeBackupJsonToAndroid(
   payload: BackupPayload,
   keepLatestCopy: boolean = true,
-  todayKey: string = getTodayKey()
-): Promise<string> {
+  todayKey: string = getTodayKey(),
+  subdir?: string | null
+): Promise<{ fileName: string; folderPath: string }> {
+  const safeSubdir = sanitizeAndroidBackupSubdir(subdir);
   const json = JSON.stringify(payload, null, 2);
   const datedFileName = `myspace-os-backup-${todayKey}.json`;
   await Filesystem.writeFile({
-    path: `${ANDROID_BACKUP_SUBDIR}/${datedFileName}`,
+    path: `${safeSubdir}/${datedFileName}`,
     data: json,
     directory: Directory.Documents,
     encoding: 'utf8' as never,
@@ -234,14 +253,14 @@ export async function writeBackupJsonToAndroid(
   });
   if (keepLatestCopy) {
     await Filesystem.writeFile({
-      path: `${ANDROID_BACKUP_SUBDIR}/myspace-os-backup-latest.json`,
+      path: `${safeSubdir}/myspace-os-backup-latest.json`,
       data: json,
       directory: Directory.Documents,
       encoding: 'utf8' as never,
       recursive: true,
     });
   }
-  return datedFileName;
+  return { fileName: datedFileName, folderPath: `Documents/${safeSubdir}` };
 }
 
 export async function runAutoBackup(params: {
@@ -257,26 +276,27 @@ export async function runAutoBackup(params: {
 
   const nowIso = new Date().toISOString();
 
-  // 1. Native Android APK: save straight into Documents/MySpaceOS/Backups
+  // 1. Native Android APK: save straight into Documents/<androidSubdir>
   if (isNativeAndroid()) {
     try {
-      const fileName = await writeBackupJsonToAndroid(
+      const { fileName, folderPath } = await writeBackupJsonToAndroid(
         params.payload,
         params.config.keepLatestCopy,
-        todayKey
+        todayKey,
+        params.config.androidSubdir
       );
       const next: AutoBackupConfig = {
         ...params.config,
         lastAutoBackupDate: todayKey,
         lastAutoBackupAt: nowIso,
-        lastFolderName: `Documents/${ANDROID_BACKUP_SUBDIR}`,
+        lastFolderName: folderPath,
         lastTarget: 'android-folder',
       };
       saveAutoBackupConfig(next);
       return {
         status: 'saved',
         fileName,
-        folderName: `Documents/${ANDROID_BACKUP_SUBDIR}`,
+        folderName: folderPath,
         target: 'android-folder',
         config: next,
       };

@@ -5,6 +5,7 @@ import {
   Fuel,
   Home,
   Plus,
+  TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
@@ -188,7 +189,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             <Plus className={`w-6 h-6 transition-transform duration-150 ${sheetOpen ? 'rotate-45' : ''}`} />
           </button>
 
-          {navTab('fuel', 'Fuel', Fuel)}
+          {navTab('markets', 'Markets', TrendingUp)}
           {navTab('tasks', 'Tasks', CheckSquare)}
         </div>
       </nav>

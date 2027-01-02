@@ -3,6 +3,7 @@ import {
   AUTO_BACKUP_CONFIG_KEY,
   createDefaultAutoBackupConfig,
   loadAutoBackupConfig,
+  sanitizeAndroidBackupSubdir,
   saveAutoBackupConfig,
   shouldRunDailyAutoBackup,
   writeBackupJsonToDirectory,
@@ -59,5 +60,12 @@ describe('Daily Auto-Backup helpers', () => {
     const parsed = JSON.parse(writtenFiles.get('myspace-os-backup-2026-12-31.json')!);
     expect(parsed.app).toBe('MySpace OS');
     expect(parsed.schemaVersion).toBe(2);
+  });
+
+  it('sanitizes custom Android backup subfolder paths safely', () => {
+    expect(sanitizeAndroidBackupSubdir('MyBackups/2027')).toBe('MyBackups/2027');
+    expect(sanitizeAndroidBackupSubdir('../secret\\MyFolder/')).toBe('secret/MyFolder');
+    expect(sanitizeAndroidBackupSubdir('   ')).toBe('MySpaceOS/Backups');
+    expect(sanitizeAndroidBackupSubdir('')).toBe('MySpaceOS/Backups');
   });
 });
