@@ -1155,7 +1155,7 @@ export const App: React.FC = () => {
       ...prev,
       marketWatchlist: [...DEFAULT_MARKET_WATCHLIST],
     }));
-    pushToast('info', 'Watchlist Reset', 'Restored default Global & Indian (BSE) symbols.');
+    pushToast('info', 'Watchlist Cleared', 'Removed all stocks from your watchlist.');
   };
 
   const handleConvertNseToBse = () => {

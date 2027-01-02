@@ -32,11 +32,26 @@ export interface MarketArticleContent {
 export const MARKET_NEWS_CACHE_KEY = 'myspace_os_market_news_cache_v1';
 
 function getNewsApiBaseUrl(): string {
+  // In local Vite dev server, use same-origin proxy (marketNewsPlugin.mjs) so new API routes work instantly without CORS or waiting for Netlify deploy.
+  if (import.meta.env?.DEV) {
+    return '';
+  }
   const configured = (import.meta.env?.VITE_NEWS_API_BASE_URL as string | undefined)?.trim();
   if (configured && /^https?:\/\//i.test(configured)) {
     return configured.replace(/\/+$/, '');
   }
   return '';
+}
+
+async function parseJsonOrThrow<T>(response: Response, fallbackLabel: string): Promise<T> {
+  if (!response.ok) {
+    throw new Error(`${fallbackLabel} (HTTP ${response.status}).`);
+  }
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`${fallbackLabel} — API route not deployed yet. Push & deploy to Netlify.`);
+  }
+  return (await response.json()) as T;
 }
 
 export function isSafeHttpUrl(url: string | null | undefined): boolean {
@@ -157,7 +172,7 @@ export async function fetchMarketArticleInline(
 export interface LiveStockSearchResult {
   symbol: string;
   label: string;
-  region: 'india' | 'global';
+  region: 'india' | 'global' | 'crypto' | 'commodities';
   exchange: string;
 }
 
@@ -172,7 +187,136 @@ export async function searchStocksLive(
     signal,
     headers: { Accept: 'application/json' },
   });
-  if (!response.ok) return [];
-  const data = (await response.json()) as { items?: LiveStockSearchResult[] };
+  const data = await parseJsonOrThrow<{ items?: LiveStockSearchResult[] }>(
+    response,
+    'Stock search unavailable'
+  );
   return Array.isArray(data.items) ? data.items : [];
+}
+
+export interface StockQuoteSnapshot {
+  symbol: string;
+  yahooSymbol: string;
+  price: number;
+  previousClose: number | null;
+  open: number | null;
+  change: number | null;
+  changePercent: number | null;
+  dayHigh: number | null;
+  dayLow: number | null;
+  week52High: number | null;
+  week52Low: number | null;
+  volume: number | null;
+  currency: string;
+  exchange: string;
+  marketTime: string | null;
+}
+
+export async function fetchStockQuote(
+  symbol: string,
+  signal?: AbortSignal
+): Promise<StockQuoteSnapshot> {
+  const clean = symbol.trim().toUpperCase();
+  if (!clean) throw new Error('Symbol is required.');
+  const base = getNewsApiBaseUrl();
+  const response = await fetch(`${base}/api/stock-quote?symbol=${encodeURIComponent(clean)}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<StockQuoteSnapshot>(response, 'Quote unavailable');
+}
+
+export type MarketScannerCategory =
+  | '52w_high'
+  | '52w_low'
+  | 'gainers'
+  | 'losers'
+  | 'volume'
+  | 'sectors'
+  | 'sector';
+export type MarketScannerExchange = 'NSE' | 'BSE';
+
+export interface MarketSectorSummary {
+  id: string;
+  label: string;
+  icon: string;
+  count: number;
+  avgChangePercent: number;
+  gainers: number;
+  losers: number;
+  topStock: string | null;
+}
+
+export interface MarketScannerItem {
+  symbol: string;
+  ticker: string;
+  name: string;
+  exchange: string;
+  price: number;
+  change: number | null;
+  changePercent: number | null;
+  volume: number | null;
+  week52High: number | null;
+  week52Low: number | null;
+  marketCap: number | null;
+}
+
+export interface MarketScannerResponse {
+  category: MarketScannerCategory;
+  exchange: MarketScannerExchange;
+  totalCount: number;
+  sectors?: MarketSectorSummary[];
+  items: MarketScannerItem[];
+  fetchedAt: string;
+}
+
+export async function fetchMarketScanner(
+  category: MarketScannerCategory,
+  exchange: MarketScannerExchange,
+  signal?: AbortSignal,
+  options?: { sector?: string; forceRefresh?: boolean }
+): Promise<MarketScannerResponse> {
+  const base = getNewsApiBaseUrl();
+  const params = new URLSearchParams({ category, exchange });
+  if (options?.sector) params.set('sector', options.sector);
+  if (options?.forceRefresh) params.set('refresh', '1');
+  const response = await fetch(`${base}/api/market-scanner?${params.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<MarketScannerResponse>(response, 'Scanner unavailable');
+}
+
+export interface EconomicEvent {
+  id: string;
+  title: string;
+  country: string; // 'US' | 'IN'
+  category: string;
+  date: string; // ISO UTC
+  importance: number; // 1 = High, 0 = Medium, -1 = Low
+  actual: string | null;
+  forecast: string | null;
+  previous: string | null;
+  unit: string;
+}
+
+export interface EconomicCalendarResponse {
+  countries: string;
+  events: EconomicEvent[];
+  fetchedAt: string;
+}
+
+export async function fetchEconomicCalendar(
+  countries: 'US,IN' | 'US' | 'IN' = 'US,IN',
+  signal?: AbortSignal,
+  forceRefresh: boolean = false
+): Promise<EconomicCalendarResponse> {
+  const base = getNewsApiBaseUrl();
+  const params = new URLSearchParams({ countries });
+  if (forceRefresh) params.set('refresh', '1');
+  const response = await fetch(`${base}/api/economic-calendar?${params.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<EconomicCalendarResponse>(response, 'Economic calendar unavailable');
 }

@@ -17,23 +17,79 @@ export const MARKET_REGIONS: { id: MarketRegion; label: string; groupTitle: stri
   { id: 'commodities', label: 'Commodities', groupTitle: 'Commodities & FX' },
 ];
 
-export const DEFAULT_MARKET_WATCHLIST: MarketSymbol[] = [
+/**
+ * Personal user Watchlist starts empty so ONLY stocks the user explicitly adds appear here.
+ * All benchmark indices live separately in DEFAULT_MARKET_INDICES (shown in the "Indices" tab).
+ */
+export const DEFAULT_MARKET_WATCHLIST: MarketSymbol[] = [];
+
+export const DEFAULT_MARKET_INDICES: MarketSymbol[] = [
+  // India Indices (BSE — loads cleanly in TradingView free embeds without red ! errors)
+  { symbol: 'BSE:SENSEX', label: 'SENSEX', region: 'india' },
+  { symbol: 'BSE:BSE100', label: 'BSE 100', region: 'india' },
+  { symbol: 'BSE:BSE200', label: 'BSE 200', region: 'india' },
+  { symbol: 'BSE:BSE500', label: 'BSE 500', region: 'india' },
+  { symbol: 'BSE:BANK', label: 'BSE BANKEX', region: 'india' },
+  { symbol: 'BSE:IT', label: 'BSE IT', region: 'india' },
+  { symbol: 'BSE:AUTO', label: 'BSE Auto', region: 'india' },
+  { symbol: 'BSE:HC', label: 'BSE Healthcare', region: 'india' },
+  { symbol: 'BSE:FMCG', label: 'BSE FMCG', region: 'india' },
+  { symbol: 'BSE:METAL', label: 'BSE Metal', region: 'india' },
+  { symbol: 'BSE:MIDCAP', label: 'BSE MidCap', region: 'india' },
+  { symbol: 'BSE:SMLCAP', label: 'BSE SmallCap', region: 'india' },
+  { symbol: 'BSE:POWER', label: 'BSE Power', region: 'india' },
+  { symbol: 'BSE:REALTY', label: 'BSE Realty', region: 'india' },
+  { symbol: 'BSE:OILGAS', label: 'BSE Oil & Gas', region: 'india' },
+
+  // Global Indices (US, Europe, Asia)
+  { symbol: 'FOREXCOM:SPXUSD', label: 'S&P 500 (US)', region: 'global' },
+  { symbol: 'FOREXCOM:NSXUSD', label: 'NASDAQ 100 (US)', region: 'global' },
+  { symbol: 'FOREXCOM:DJI', label: 'Dow Jones (US)', region: 'global' },
+  { symbol: 'TVC:RUT', label: 'Russell 2000 (US)', region: 'global' },
+  { symbol: 'FOREXCOM:UKXGBP', label: 'FTSE 100 (UK)', region: 'global' },
+  { symbol: 'FOREXCOM:GRXEUR', label: 'DAX (Germany)', region: 'global' },
+  { symbol: 'TVC:CAC40', label: 'CAC 40 (France)', region: 'global' },
+  { symbol: 'TVC:NI225', label: 'Nikkei 225 (Japan)', region: 'global' },
+  { symbol: 'TVC:HSI', label: 'Hang Seng (Hong Kong)', region: 'global' },
+  { symbol: 'TVC:SHCOMP', label: 'Shanghai Composite (China)', region: 'global' },
+  { symbol: 'TVC:KOSPI', label: 'KOSPI (South Korea)', region: 'global' },
+  { symbol: 'TVC:VIX', label: 'VIX (Fear Index)', region: 'global' },
+
+  // Crypto
+  { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin (BTC)', region: 'crypto' },
+  { symbol: 'BINANCE:ETHUSDT', label: 'Ethereum (ETH)', region: 'crypto' },
+  { symbol: 'BINANCE:SOLUSDT', label: 'Solana (SOL)', region: 'crypto' },
+  { symbol: 'BINANCE:BNBUSDT', label: 'BNB', region: 'crypto' },
+  { symbol: 'BINANCE:XRPUSDT', label: 'XRP (Ripple)', region: 'crypto' },
+  { symbol: 'BINANCE:DOGEUSDT', label: 'Dogecoin (DOGE)', region: 'crypto' },
+  { symbol: 'CRYPTOCAP:TOTAL', label: 'Crypto Market Cap', region: 'crypto' },
+
+  // Commodities & Forex
+  { symbol: 'OANDA:XAUUSD', label: 'Gold (USD)', region: 'commodities' },
+  { symbol: 'TVC:SILVER', label: 'Silver (USD)', region: 'commodities' },
+  { symbol: 'TVC:USOIL', label: 'Crude Oil (WTI)', region: 'commodities' },
+  { symbol: 'TVC:UKOIL', label: 'Brent Crude Oil', region: 'commodities' },
+  { symbol: 'TVC:NGAS', label: 'Natural Gas', region: 'commodities' },
+  { symbol: 'COMEX:HG1!', label: 'Copper', region: 'commodities' },
+  { symbol: 'FX_IDC:USDINR', label: 'USD / INR', region: 'commodities' },
+  { symbol: 'TVC:DXY', label: 'US Dollar Index (DXY)', region: 'commodities' },
+  { symbol: 'FX:EURUSD', label: 'EUR / USD', region: 'commodities' },
+  { symbol: 'FX:GBPUSD', label: 'GBP / USD', region: 'commodities' },
+  { symbol: 'FX:USDJPY', label: 'USD / JPY', region: 'commodities' },
+  { symbol: 'TVC:US10Y', label: 'US 10Y Bond Yield', region: 'commodities' },
+];
+
+export const TICKER_TAPE_FALLBACK: MarketSymbol[] = [
   { symbol: 'BSE:SENSEX', label: 'SENSEX', region: 'india' },
   { symbol: 'BSE:BSE100', label: 'BSE 100', region: 'india' },
   { symbol: 'BSE:BANK', label: 'BSE BANKEX', region: 'india' },
-  { symbol: 'BSE:RELIANCE', label: 'Reliance Industries', region: 'india' },
-  { symbol: 'BSE:TCS', label: 'TCS', region: 'india' },
-  { symbol: 'BSE:HDFCBANK', label: 'HDFC Bank', region: 'india' },
-  { symbol: 'BSE:INFY', label: 'Infosys', region: 'india' },
   { symbol: 'FOREXCOM:SPXUSD', label: 'S&P 500', region: 'global' },
   { symbol: 'FOREXCOM:NSXUSD', label: 'NASDAQ 100', region: 'global' },
-  { symbol: 'NASDAQ:AAPL', label: 'Apple', region: 'global' },
-  { symbol: 'NASDAQ:NVDA', label: 'NVIDIA', region: 'global' },
-  { symbol: 'NASDAQ:MSFT', label: 'Microsoft', region: 'global' },
-  { symbol: 'NASDAQ:TSLA', label: 'Tesla', region: 'global' },
-  { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin', region: 'crypto' },
-  { symbol: 'BINANCE:ETHUSDT', label: 'Ethereum', region: 'crypto' },
+  { symbol: 'TVC:NI225', label: 'Nikkei 225', region: 'global' },
   { symbol: 'OANDA:XAUUSD', label: 'Gold', region: 'commodities' },
+  { symbol: 'TVC:USOIL', label: 'Crude Oil', region: 'commodities' },
+  { symbol: 'FX_IDC:USDINR', label: 'USD/INR', region: 'commodities' },
+  { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin', region: 'crypto' },
 ];
 
 export const PRESET_MARKET_SYMBOLS: MarketSymbol[] = [
@@ -311,7 +367,7 @@ export function buildTickerTapeConfig(
   symbols: MarketSymbol[],
   theme: ThemeMode
 ): Record<string, unknown> {
-  const source = symbols.length > 0 ? symbols.slice(0, 12) : DEFAULT_MARKET_WATCHLIST.slice(0, 8);
+  const source = symbols.length > 0 ? symbols.slice(0, 12) : TICKER_TAPE_FALLBACK;
   return {
     symbols: source.map((s) => ({
       proName: s.symbol,

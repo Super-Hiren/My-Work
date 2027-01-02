@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_MARKET_INDICES,
   DEFAULT_MARKET_WATCHLIST,
   TRADINGVIEW_WIDGET_SCRIPTS,
   buildAdvancedChartConfig,
@@ -74,8 +75,15 @@ describe('markets helpers', () => {
     const ticker = buildTickerTapeConfig(DEFAULT_MARKET_WATCHLIST, 'dark');
     expect(ticker.colorTheme).toBe('dark');
     expect(Array.isArray(ticker.symbols)).toBe(true);
+    expect((ticker.symbols as unknown[]).length).toBeGreaterThan(0);
 
-    const quotes = buildMarketQuotesConfig(DEFAULT_MARKET_WATCHLIST, 'light', 'india');
+    expect(DEFAULT_MARKET_WATCHLIST).toEqual([]);
+    expect(DEFAULT_MARKET_INDICES.some((s) => s.region === 'india')).toBe(true);
+    expect(DEFAULT_MARKET_INDICES.some((s) => s.region === 'global')).toBe(true);
+    expect(DEFAULT_MARKET_INDICES.some((s) => s.region === 'crypto')).toBe(true);
+    expect(DEFAULT_MARKET_INDICES.some((s) => s.region === 'commodities')).toBe(true);
+
+    const quotes = buildMarketQuotesConfig(DEFAULT_MARKET_INDICES, 'light', 'india');
     const groups = quotes.symbolsGroups as { name: string; symbols: { name: string }[] }[];
     expect(groups).toHaveLength(1);
     expect(groups[0].name).toContain('India');
@@ -110,7 +118,7 @@ describe('markets helpers', () => {
     const merged = mergeWorkspaces(starter, parsed.workspace);
     expect(merged.marketWatchlist?.some((s) => s.symbol === 'NSE:WIPRO')).toBe(true);
     expect(
-      merged.marketWatchlist?.filter((s) => s.symbol === 'BSE:SENSEX').length
+      merged.marketWatchlist?.filter((s) => s.symbol === 'NSE:WIPRO').length
     ).toBe(1);
   });
 
@@ -218,7 +226,10 @@ describe('MarketsView UI & Navigation', () => {
     await act(async () => {
       root.render(
         React.createElement(MarketsView, {
-          watchlist: DEFAULT_MARKET_WATCHLIST.slice(0, 4),
+          watchlist: [
+            { symbol: 'BSE:SENSEX', label: 'SENSEX', region: 'india' },
+            { symbol: 'BSE:RELIANCE', label: 'Reliance Industries', region: 'india' },
+          ],
           theme: 'dark',
           onAddSymbol: vi.fn(),
           onRemoveSymbol: vi.fn(),
@@ -273,6 +284,22 @@ describe('MarketsView UI & Navigation', () => {
     });
     expect(container.textContent).toContain('Wall Street climbs ahead of tech earnings');
     expect(container.textContent).not.toContain('Sensex rallies 450 points');
+
+    // Switch to Indices tab and verify India, Global, Crypto, Commodities sections are separate
+    const indicesTabBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.trim() === 'Indices'
+    );
+    expect(indicesTabBtn).toBeTruthy();
+    await act(async () => {
+      indicesTabBtn!.click();
+    });
+    expect(container.querySelector('[data-testid="indices-section-india"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="indices-section-global"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="indices-section-crypto"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="indices-section-commodities"]')).not.toBeNull();
+    expect(container.textContent).toContain('India Indices');
+    expect(container.textContent).toContain('Global Indices');
+    expect(container.textContent).toContain('Commodities & FX');
 
     await act(async () => {
       root.unmount();

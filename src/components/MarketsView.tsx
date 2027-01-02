@@ -4,6 +4,7 @@ import {
   Calculator,
   Clock,
   ExternalLink,
+  Flame,
   Globe,
   LineChart,
   Newspaper,
@@ -25,6 +26,7 @@ import type {
   ThemeMode,
 } from '../types/workspace';
 import {
+  DEFAULT_MARKET_INDICES,
   INDIA_MARKET_NEWS_LINKS,
   MARKET_REGIONS,
   TRADINGVIEW_WIDGET_SCRIPTS,
@@ -45,10 +47,20 @@ import { MarketPortfolioTab, type MarketHoldingInput } from './MarketPortfolioTa
 import { MarketCalculatorsTab } from './MarketCalculatorsTab';
 import { MarketJournalTab, type MarketJournalInput } from './MarketJournalTab';
 import { LiveStockSearchBox } from './LiveStockSearchBox';
+import { MarketScannerTab } from './MarketScannerTab';
+import { EconomicCalendarPanel } from './EconomicCalendarPanel';
 import { getMarketSessionStatus } from '../lib/marketTools';
 import { Modal } from './Modal';
 
-export type MarketsTab = 'overview' | 'global' | 'watchlist' | 'news' | 'portfolio' | 'tools' | 'journal';
+export type MarketsTab =
+  | 'overview'
+  | 'global'
+  | 'watchlist'
+  | 'scanner'
+  | 'news'
+  | 'portfolio'
+  | 'tools'
+  | 'journal';
 
 interface MarketsViewProps {
   watchlist: MarketSymbol[];
@@ -169,10 +181,31 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
     [watchlist, theme, refreshNonce]
   );
 
-  const marketQuotesConfig = useMemo(
-    () => buildMarketQuotesConfig(watchlist, theme, regionFilter),
-    [watchlist, theme, regionFilter, refreshNonce]
+  // Build separate TradingView quotes tables for each Indices category (India, Global, Crypto, Commodities)
+  const indexRegions = useMemo(
+    () =>
+      regionFilter === 'all'
+        ? MARKET_REGIONS
+        : MARKET_REGIONS.filter((r) => r.id === regionFilter),
+    [regionFilter]
   );
+
+  const indicesConfigs = useMemo(() => {
+    const out: Record<MarketRegion, { count: number; config: Record<string, unknown> }> = {
+      india: { count: 0, config: {} },
+      global: { count: 0, config: {} },
+      crypto: { count: 0, config: {} },
+      commodities: { count: 0, config: {} },
+    };
+    for (const regionMeta of MARKET_REGIONS) {
+      const items = DEFAULT_MARKET_INDICES.filter((s) => s.region === regionMeta.id);
+      out[regionMeta.id] = {
+        count: items.length,
+        config: buildMarketQuotesConfig(items, theme, regionMeta.id),
+      };
+    }
+    return out;
+  }, [theme, refreshNonce]);
 
   const advancedChartConfig = useMemo(
     () => buildAdvancedChartConfig(selectedSymbol, theme),
@@ -363,7 +396,8 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
             [
               { id: 'overview', label: 'Overview & Chart', icon: LineChart },
               { id: 'global', label: 'Global Markets', icon: Globe },
-              { id: 'watchlist', label: 'Watchlist Table', icon: List },
+              { id: 'watchlist', label: 'Indices', icon: List },
+              { id: 'scanner', label: 'Movers & Sectors', icon: Flame },
               { id: 'news', label: 'Market News', icon: Newspaper },
               { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
               { id: 'tools', label: 'Calculators', icon: Calculator },
@@ -406,7 +440,9 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
                   }`}
                 >
                   {region === 'all'
-                    ? `All (${watchlist.length})`
+                    ? activeTab === 'watchlist'
+                      ? `All (${DEFAULT_MARKET_INDICES.length})`
+                      : `All (${watchlist.length})`
                     : MARKET_REGIONS.find((r) => r.id === region)?.label ?? region}
                 </button>
               )
@@ -440,15 +476,32 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
                     Watchlist
                   </h2>
                 </div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {filteredWatchlist.length} symbols
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {filteredWatchlist.length} {filteredWatchlist.length === 1 ? 'stock' : 'stocks'}
+                  </span>
+                  {watchlist.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onResetWatchlist}
+                      title="Clear all stocks from watchlist"
+                      className="text-[11px] font-medium text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 mt-1">
                 {filteredWatchlist.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                    No symbols in this filter yet. Click &ldquo;Add Symbol&rdquo; to add one.
+                  <div className="py-10 px-3 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                    <p className="font-medium text-slate-700 dark:text-slate-300">
+                      Your Watchlist is empty
+                    </p>
+                    <p>
+                      Search any Indian or Global stock above to add it here. All benchmark indices live in the <strong>Indices</strong> tab.
+                    </p>
                   </div>
                 ) : (
                   filteredWatchlist.map((item) => {
@@ -576,90 +629,142 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         />
       )}
 
-      {/* TAB 2: Live Watchlist Quotes Table & Management */}
+      {/* TAB 2: Market Indices (Separate India, Global, Crypto & Commodities tables) + User Watchlist */}
       {activeTab === 'watchlist' && (
         <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
-            <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Live Market Quotes Table
-              </h2>
-              <button
-                type="button"
-                onClick={onResetWatchlist}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Defaults</span>
-              </button>
-            </div>
-            {isOnline ? (
-              filteredWatchlist.length > 0 ? (
-                <TradingViewWidget
-                  scriptSrc={TRADINGVIEW_WIDGET_SCRIPTS.marketQuotes}
-                  config={marketQuotesConfig}
-                  height={540}
-                  attributionLabel="Market quotes"
-                  testId="tv-market-quotes"
-                />
-              ) : (
-                <div className="py-14 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  No symbols match this filter. Click &ldquo;Add Symbol&rdquo; to track stocks.
-                </div>
-              )
-            ) : (
-              renderOfflineFallback('h-[360px]', 'Market quotes unavailable offline')
-            )}
-          </section>
-
-          {/* Manage Saved Symbols */}
-          <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Manage Watchlist ({filteredWatchlist.length})
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {filteredWatchlist.map((item) => (
-                <div
-                  key={item.symbol}
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30"
+          <div className={regionFilter === 'all' ? 'grid grid-cols-1 xl:grid-cols-2 gap-6' : 'space-y-6'}>
+            {indexRegions.map((regionMeta) => {
+              const info = indicesConfigs[regionMeta.id];
+              const tableHeight = regionFilter === 'all' ? 420 : 560;
+              return (
+                <section
+                  key={regionMeta.id}
+                  data-testid={`indices-section-${regionMeta.id}`}
+                  className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs"
                 >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectSymbolForChart(item.symbol)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {item.label}
+                  <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${REGION_BADGE_CLASS[regionMeta.id]}`}
+                      >
+                        {regionMeta.label}
+                      </span>
+                      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {regionMeta.id === 'india'
+                          ? 'India Indices'
+                          : regionMeta.id === 'global'
+                            ? 'Global Indices'
+                            : regionMeta.id === 'crypto'
+                              ? 'Crypto'
+                              : 'Commodities & FX'}
+                      </h2>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                      {item.symbol}
-                    </div>
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span
-                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded capitalize ${REGION_BADGE_CLASS[item.region]}`}
-                    >
-                      {item.region}
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {info.count} indices
                     </span>
+                  </div>
+                  {isOnline ? (
+                    <TradingViewWidget
+                      scriptSrc={TRADINGVIEW_WIDGET_SCRIPTS.marketQuotes}
+                      config={info.config}
+                      height={tableHeight}
+                      attributionLabel={`${regionMeta.label} indices`}
+                      testId={`tv-market-quotes-${regionMeta.id}`}
+                    />
+                  ) : (
+                    renderOfflineFallback('h-[260px]', `${regionMeta.label} indices unavailable offline`)
+                  )}
+                </section>
+              );
+            })}
+          </div>
+
+          {/* User's Saved Watchlist Stocks (only what the user explicitly added) */}
+          <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                My Watchlist ({watchlist.length})
+              </h3>
+              {watchlist.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onResetWatchlist}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Clear Watchlist</span>
+                </button>
+              )}
+            </div>
+            {watchlist.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                No stocks added yet. Click <strong>Add Symbol</strong> or search from Overview to build your personal watchlist.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {watchlist.map((item) => (
+                  <div
+                    key={item.symbol}
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30"
+                  >
                     <button
                       type="button"
-                      onClick={() => onRemoveSymbol(item.symbol)}
-                      aria-label={`Remove ${item.symbol}`}
-                      className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                      onClick={() => handleSelectSymbolForChart(item.symbol)}
+                      className="min-w-0 flex-1 text-left"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {item.symbol}
+                      </div>
                     </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded capitalize ${REGION_BADGE_CLASS[item.region]}`}
+                      >
+                        {item.region}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveSymbol(item.symbol)}
+                        aria-label={`Remove ${item.symbol}`}
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       )}
 
-      {/* TAB 3: Dedicated Stock Market News (In-App Reader) */}
+      {/* TAB 2B: Dhan-style 52W High / Low, Gainers, Losers & High Volume Scanner */}
+      {activeTab === 'scanner' && (
+        <MarketScannerTab
+          watchlist={watchlist}
+          theme={theme}
+          isOnline={isOnline}
+          refreshNonce={refreshNonce}
+          onAddSymbol={(item) => {
+            onAddSymbol(item);
+            setSelectedSymbol(item.symbol);
+          }}
+          onViewChart={handleSelectSymbolForChart}
+        />
+      )}
+
+      {/* TAB 3: Dedicated Stock Market News (In-App Reader) + US & India Economic Calendar */}
       {activeTab === 'news' && (
         <div className="space-y-6">
+          <EconomicCalendarPanel
+            isOnline={isOnline}
+            refreshSignal={refreshNonce}
+          />
+
           <MarketNewsPanel
             isOnline={isOnline}
             refreshSignal={refreshNonce}

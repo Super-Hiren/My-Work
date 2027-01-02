@@ -25,6 +25,24 @@
   force = true
 
 [[redirects]]
+  from = "/api/stock-quote"
+  to = "/.netlify/functions/stock-quote"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/market-scanner"
+  to = "/.netlify/functions/market-scanner"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/economic-calendar"
+  to = "/.netlify/functions/economic-calendar"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
