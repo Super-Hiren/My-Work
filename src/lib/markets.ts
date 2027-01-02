@@ -7,6 +7,7 @@ export const TRADINGVIEW_WIDGET_SCRIPTS = {
   marketQuotes: 'https://s3.tradingview.com/external-embedding/embed-widget-market-quotes.js',
   advancedChart: 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js',
   timeline: 'https://s3.tradingview.com/external-embedding/embed-widget-timeline.js',
+  marketOverview: 'https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js',
 } as const;
 
 export const MARKET_REGIONS: { id: MarketRegion; label: string; groupTitle: string }[] = [
@@ -36,21 +37,151 @@ export const DEFAULT_MARKET_WATCHLIST: MarketSymbol[] = [
 ];
 
 export const PRESET_MARKET_SYMBOLS: MarketSymbol[] = [
+  // Popular Indian (BSE — works cleanly in TradingView embeds)
+  { symbol: 'BSE:SENSEX', label: 'SENSEX', region: 'india' },
+  { symbol: 'BSE:BSE100', label: 'BSE 100', region: 'india' },
+  { symbol: 'BSE:BANK', label: 'BSE BANKEX', region: 'india' },
+  { symbol: 'BSE:IT', label: 'BSE IT Index', region: 'india' },
+  { symbol: 'BSE:RELIANCE', label: 'Reliance Industries', region: 'india' },
+  { symbol: 'BSE:TCS', label: 'TCS', region: 'india' },
+  { symbol: 'BSE:HDFCBANK', label: 'HDFC Bank', region: 'india' },
   { symbol: 'BSE:ICICIBANK', label: 'ICICI Bank', region: 'india' },
-  { symbol: 'BSE:SBIN', label: 'State Bank of India', region: 'india' },
+  { symbol: 'BSE:INFY', label: 'Infosys', region: 'india' },
+  { symbol: 'BSE:SBIN', label: 'State Bank of India (SBI)', region: 'india' },
   { symbol: 'BSE:ITC', label: 'ITC', region: 'india' },
   { symbol: 'BSE:WIPRO', label: 'Wipro', region: 'india' },
   { symbol: 'BSE:BHARTIARTL', label: 'Bharti Airtel', region: 'india' },
-  { symbol: 'BSE:LT', label: 'Larsen & Toubro', region: 'india' },
-  { symbol: 'BSE:IT', label: 'BSE IT Index', region: 'india' },
+  { symbol: 'BSE:LT', label: 'Larsen & Toubro (L&T)', region: 'india' },
+  { symbol: 'BSE:TATAMOTORS', label: 'Tata Motors', region: 'india' },
+  { symbol: 'BSE:TATASTEEL', label: 'Tata Steel', region: 'india' },
+  { symbol: 'BSE:MARUTI', label: 'Maruti Suzuki', region: 'india' },
+  { symbol: 'BSE:BAJFINANCE', label: 'Bajaj Finance', region: 'india' },
+  { symbol: 'BSE:AXISBANK', label: 'Axis Bank', region: 'india' },
+  { symbol: 'BSE:KOTAKBANK', label: 'Kotak Mahindra Bank', region: 'india' },
+  { symbol: 'BSE:ADANIENT', label: 'Adani Enterprises', region: 'india' },
+  { symbol: 'BSE:SUNPHARMA', label: 'Sun Pharma', region: 'india' },
+  { symbol: 'BSE:HINDUNILVR', label: 'Hindustan Unilever (HUL)', region: 'india' },
+  { symbol: 'BSE:ZOMATO', label: 'Zomato / Eternal', region: 'india' },
+  { symbol: 'BSE:CUPID', label: 'Cupid', region: 'india' },
+
+  // Global & US Indices
+  { symbol: 'FOREXCOM:SPXUSD', label: 'S&P 500 (US)', region: 'global' },
+  { symbol: 'FOREXCOM:NSXUSD', label: 'NASDAQ 100 (US)', region: 'global' },
+  { symbol: 'FOREXCOM:DJI', label: 'Dow Jones (US)', region: 'global' },
+  { symbol: 'FOREXCOM:UKXGBP', label: 'FTSE 100 (UK)', region: 'global' },
+  { symbol: 'FOREXCOM:GRXEUR', label: 'DAX (Germany)', region: 'global' },
+  { symbol: 'TVC:NI225', label: 'Nikkei 225 (Japan)', region: 'global' },
+  { symbol: 'TVC:HSI', label: 'Hang Seng (Hong Kong)', region: 'global' },
+  { symbol: 'TVC:SHCOMP', label: 'Shanghai Composite (China)', region: 'global' },
+  { symbol: 'TVC:KOSPI', label: 'KOSPI (South Korea)', region: 'global' },
+  { symbol: 'TVC:CAC40', label: 'CAC 40 (France)', region: 'global' },
+  { symbol: 'TVC:VIX', label: 'VIX (Fear Index)', region: 'global' },
+
+  // Global Tech Giants
+  { symbol: 'NASDAQ:AAPL', label: 'Apple', region: 'global' },
+  { symbol: 'NASDAQ:NVDA', label: 'NVIDIA', region: 'global' },
+  { symbol: 'NASDAQ:MSFT', label: 'Microsoft', region: 'global' },
   { symbol: 'NASDAQ:GOOGL', label: 'Alphabet (Google)', region: 'global' },
   { symbol: 'NASDAQ:AMZN', label: 'Amazon', region: 'global' },
   { symbol: 'NASDAQ:META', label: 'Meta Platforms', region: 'global' },
-  { symbol: 'FOREXCOM:DJI', label: 'Dow Jones', region: 'global' },
-  { symbol: 'BINANCE:SOLUSDT', label: 'Solana', region: 'crypto' },
-  { symbol: 'TVC:SILVER', label: 'Silver', region: 'commodities' },
-  { symbol: 'FX_IDC:USDINR', label: 'USD / INR', region: 'commodities' },
+  { symbol: 'NASDAQ:TSLA', label: 'Tesla', region: 'global' },
+  { symbol: 'NASDAQ:NFLX', label: 'Netflix', region: 'global' },
+  { symbol: 'NASDAQ:AMD', label: 'AMD', region: 'global' },
+  { symbol: 'NYSE:BRK.B', label: 'Berkshire Hathaway', region: 'global' },
+
+  // Commodities & Forex (Gold, Silver, Crude Oil, Dollar)
+  { symbol: 'OANDA:XAUUSD', label: 'Gold (USD)', region: 'commodities' },
+  { symbol: 'TVC:SILVER', label: 'Silver (USD)', region: 'commodities' },
+  { symbol: 'TVC:USOIL', label: 'Crude Oil (WTI)', region: 'commodities' },
+  { symbol: 'TVC:UKOIL', label: 'Brent Crude Oil', region: 'commodities' },
+  { symbol: 'TVC:NGAS', label: 'Natural Gas', region: 'commodities' },
+  { symbol: 'FX_IDC:USDINR', label: 'USD / INR (Dollar)', region: 'commodities' },
+  { symbol: 'TVC:DXY', label: 'US Dollar Index (DXY)', region: 'commodities' },
+  { symbol: 'FX:EURUSD', label: 'EUR / USD', region: 'commodities' },
+  { symbol: 'FX:GBPUSD', label: 'GBP / USD', region: 'commodities' },
+  { symbol: 'FX:USDJPY', label: 'USD / JPY', region: 'commodities' },
+  { symbol: 'TVC:US10Y', label: 'US 10Y Bond Yield', region: 'commodities' },
+
+  // Crypto
+  { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin (BTC)', region: 'crypto' },
+  { symbol: 'BINANCE:ETHUSDT', label: 'Ethereum (ETH)', region: 'crypto' },
+  { symbol: 'BINANCE:SOLUSDT', label: 'Solana (SOL)', region: 'crypto' },
+  { symbol: 'BINANCE:XRPUSDT', label: 'XRP (Ripple)', region: 'crypto' },
+  { symbol: 'BINANCE:BNBUSDT', label: 'BNB', region: 'crypto' },
+  { symbol: 'BINANCE:DOGEUSDT', label: 'Dogecoin (DOGE)', region: 'crypto' },
 ];
+
+export function searchPresetMarketSymbols(query: string): MarketSymbol[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return PRESET_MARKET_SYMBOLS.slice(0, 14);
+  return PRESET_MARKET_SYMBOLS.filter(
+    (item) =>
+      item.label.toLowerCase().includes(q) ||
+      item.symbol.toLowerCase().includes(q) ||
+      item.region.toLowerCase().includes(q)
+  ).slice(0, 16);
+}
+
+export function buildGlobalMarketOverviewConfig(theme: ThemeMode): Record<string, unknown> {
+  return {
+    colorTheme: theme,
+    dateRange: '12M',
+    showChart: true,
+    locale: 'en',
+    isTransparent: true,
+    showSymbolLogo: true,
+    showFloatingTooltip: true,
+    width: '100%',
+    height: 540,
+    tabs: [
+      {
+        title: 'Global Indices',
+        symbols: [
+          { s: 'FOREXCOM:SPXUSD', d: 'S&P 500 (US)' },
+          { s: 'FOREXCOM:NSXUSD', d: 'NASDAQ 100 (US)' },
+          { s: 'FOREXCOM:DJI', d: 'Dow Jones (US)' },
+          { s: 'FOREXCOM:UKXGBP', d: 'FTSE 100 (UK)' },
+          { s: 'FOREXCOM:GRXEUR', d: 'DAX (Germany)' },
+          { s: 'TVC:NI225', d: 'Nikkei 225 (Japan)' },
+          { s: 'TVC:HSI', d: 'Hang Seng (HK)' },
+          { s: 'BSE:SENSEX', d: 'SENSEX (India)' },
+        ],
+      },
+      {
+        title: 'Commodities & Oil',
+        symbols: [
+          { s: 'OANDA:XAUUSD', d: 'Gold' },
+          { s: 'TVC:SILVER', d: 'Silver' },
+          { s: 'TVC:USOIL', d: 'Crude Oil (WTI)' },
+          { s: 'TVC:UKOIL', d: 'Brent Crude' },
+          { s: 'TVC:NGAS', d: 'Natural Gas' },
+          { s: 'TVC:VIX', d: 'VIX Fear Index' },
+        ],
+      },
+      {
+        title: 'Forex & Bonds',
+        symbols: [
+          { s: 'FX_IDC:USDINR', d: 'USD / INR' },
+          { s: 'TVC:DXY', d: 'Dollar Index (DXY)' },
+          { s: 'FX:EURUSD', d: 'EUR / USD' },
+          { s: 'FX:GBPUSD', d: 'GBP / USD' },
+          { s: 'FX:USDJPY', d: 'USD / JPY' },
+          { s: 'TVC:US10Y', d: 'US 10Y Yield' },
+        ],
+      },
+      {
+        title: 'Crypto',
+        symbols: [
+          { s: 'BINANCE:BTCUSDT', d: 'Bitcoin' },
+          { s: 'BINANCE:ETHUSDT', d: 'Ethereum' },
+          { s: 'BINANCE:SOLUSDT', d: 'Solana' },
+          { s: 'BINANCE:XRPUSDT', d: 'XRP' },
+          { s: 'BINANCE:BNBUSDT', d: 'BNB' },
+        ],
+      },
+    ],
+  };
+}
 
 export const INDIA_MARKET_NEWS_LINKS: { label: string; description: string; url: string }[] = [
   {

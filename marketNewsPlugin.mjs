@@ -451,6 +451,139 @@ export async function fetchArticleContent(rawUrl) {
   return data;
 }
 
+const searchCache = new Map();
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function mapYahooQuoteToSymbol(quote) {
+  if (!quote || typeof quote.symbol !== 'string') return null;
+  const rawSym = quote.symbol.trim().toUpperCase();
+  const exchange = String(quote.exchange || '').toUpperCase();
+  const quoteType = String(quote.quoteType || '').toUpperCase();
+  if (quoteType && !['EQUITY', 'ETF', 'INDEX', 'MUTUALFUND'].includes(quoteType)) {
+    return null;
+  }
+
+  const label = String(quote.shortname || quote.longname || rawSym).trim();
+
+  // Indian stocks (prefer BSE: so TradingView embeds load prices cleanly without red ! error)
+  if (rawSym.endsWith('.BO') || exchange === 'BSE') {
+    const ticker = rawSym.replace(/\.BO$/, '');
+    if (!ticker || !/^[A-Z0-9._-]+$/.test(ticker)) return null;
+    return {
+      symbol: `BSE:${ticker}`,
+      label,
+      region: 'india',
+      exchange: 'BSE',
+      priority: 1,
+    };
+  }
+  if (rawSym.endsWith('.NS') || exchange === 'NSI') {
+    const ticker = rawSym.replace(/\.NS$/, '');
+    if (!ticker || !/^[A-Z0-9._-]+$/.test(ticker)) return null;
+    return {
+      symbol: `BSE:${ticker}`,
+      label,
+      region: 'india',
+      exchange: 'BSE',
+      priority: 2,
+    };
+  }
+
+  // Major US stocks
+  if (['NMS', 'NGM', 'NCM', 'NAS'].includes(exchange)) {
+    if (!/^[A-Z0-9.-]+$/.test(rawSym)) return null;
+    return {
+      symbol: `NASDAQ:${rawSym}`,
+      label,
+      region: 'global',
+      exchange: 'NASDAQ',
+      priority: 3,
+    };
+  }
+  if (exchange === 'NYQ') {
+    if (!/^[A-Z0-9.-]+$/.test(rawSym)) return null;
+    return {
+      symbol: `NYSE:${rawSym.replace(/-/g, '.')}`,
+      label,
+      region: 'global',
+      exchange: 'NYSE',
+      priority: 3,
+    };
+  }
+
+  return null;
+}
+
+export async function searchMarketSymbols(rawQuery) {
+  const query = String(rawQuery || '').trim();
+  if (query.length < 2) {
+    return { query, items: [] };
+  }
+  const cacheKey = query.toLowerCase();
+  const cached = searchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const endpoint = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=20&newsCount=0`;
+  const rawJson = await new Promise((resolve, reject) => {
+    const req = https.get(
+      endpoint,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          Accept: 'application/json',
+        },
+        timeout: 8000,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 300) {
+          res.resume();
+          reject(new Error(`Stock search returned HTTP ${status}.`));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > 512 * 1024) {
+            req.destroy(new Error('Search response too large.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
+        res.on('error', reject);
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('Stock search timed out.')));
+    req.on('error', reject);
+  });
+
+  const parsed = JSON.parse(rawJson);
+  const quotes = Array.isArray(parsed?.quotes) ? parsed.quotes : [];
+  const bySymbol = new Map();
+
+  for (const quote of quotes) {
+    const mapped = mapYahooQuoteToSymbol(quote);
+    if (!mapped) continue;
+    const existing = bySymbol.get(mapped.symbol);
+    if (!existing || mapped.priority < existing.priority) {
+      bySymbol.set(mapped.symbol, mapped);
+    }
+  }
+
+  const items = Array.from(bySymbol.values())
+    .sort((a, b) => a.priority - b.priority)
+    .slice(0, 12)
+    .map(({ symbol, label, region, exchange }) => ({ symbol, label, region, exchange }));
+
+  const data = { query, items };
+  searchCache.set(cacheKey, { ts: Date.now(), data });
+  return data;
+}
+
 function sendJson(res, statusCode, payload) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -461,7 +594,11 @@ function sendJson(res, statusCode, payload) {
 function attachMiddleware(middlewares) {
   middlewares.use(async (req, res, next) => {
     const reqUrl = req.url || '';
-    if (!reqUrl.startsWith('/api/market-news') && !reqUrl.startsWith('/api/market-article')) {
+    if (
+      !reqUrl.startsWith('/api/market-news') &&
+      !reqUrl.startsWith('/api/market-article') &&
+      !reqUrl.startsWith('/api/stock-search')
+    ) {
       next();
       return;
     }
@@ -477,6 +614,13 @@ function attachMiddleware(middlewares) {
       if (parsed.pathname === '/api/market-news') {
         const region = parsed.searchParams.get('region') || 'all';
         const data = await fetchMarketNews(region);
+        sendJson(res, 200, data);
+        return;
+      }
+
+      if (parsed.pathname === '/api/stock-search') {
+        const q = parsed.searchParams.get('q') || '';
+        const data = await searchMarketSymbols(q);
         sendJson(res, 200, data);
         return;
       }

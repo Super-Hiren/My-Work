@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu, Search, Download, X, AlertTriangle, Loader2 } from 'lucide-react';
+import { Menu, Search, Download, X, AlertTriangle, Loader2, Lock } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
 import type {
   AiConversation,
@@ -9,6 +9,8 @@ import type {
   FileMetadata,
   FinanceTransaction,
   FuelLogEntry,
+  MarketHolding,
+  MarketJournalItem,
   MarketSymbol,
   Note,
   OverviewWidgetSettings,
@@ -44,10 +46,20 @@ import { TasksHabitsView, type TaskUpdatePatch } from './components/TasksHabitsV
 import { VaultView } from './components/VaultView';
 import { SettingsView } from './components/SettingsView';
 import { AuthScreen } from './components/AuthScreen';
+import { AppLockScreen } from './components/AppLockScreen';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { BrandLogo } from './components/BrandLogo';
+import { disableAppLock, loadAppLockConfig, type AppLockConfig } from './lib/appLock';
+import {
+  loadAutoBackupConfig,
+  runAutoBackup,
+  type AutoBackupConfig,
+} from './lib/autoBackup';
 import { FinanceView, type RecurringBillInput, type TransactionInput } from './components/FinanceView';
 import { FuelView, type FuelLogInput } from './components/FuelView';
 import { MarketsView, type MarketsTab } from './components/MarketsView';
+import type { MarketHoldingInput } from './components/MarketPortfolioTab';
+import type { MarketJournalInput } from './components/MarketJournalTab';
 import { FilesView } from './components/FilesView';
 import { AiView } from './components/AiView';
 import {
@@ -134,6 +146,15 @@ export const App: React.FC = () => {
   const [authChecking, setAuthChecking] = useState<boolean>(cloudConfigured);
   const [passwordRecovery, setPasswordRecovery] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.hash.includes('type=recovery')
+  );
+  const [appLockConfig, setAppLockConfig] = useState<AppLockConfig | null>(() =>
+    loadAppLockConfig()
+  );
+  const [appLocked, setAppLocked] = useState<boolean>(() =>
+    Boolean(loadAppLockConfig()?.enabled)
+  );
+  const [autoBackupConfig, setAutoBackupConfig] = useState<AutoBackupConfig>(() =>
+    loadAutoBackupConfig()
   );
   const [localOnlyBypass, setLocalOnlyBypass] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
@@ -457,6 +478,29 @@ export const App: React.FC = () => {
       pushToast('error', 'Sign Out Failed', err instanceof Error ? err.message : undefined);
     }
   };
+
+  // App Lock inactivity auto-lock timer
+  useEffect(() => {
+    if (!appLockConfig?.enabled || appLocked || !appLockConfig.autoLockMinutes) return;
+    const timeoutMs = appLockConfig.autoLockMinutes * 60 * 1000;
+    let timerId: number;
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        setAppLocked(true);
+      }, timeoutMs);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'mousemove', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [appLockConfig, appLocked]);
 
   // 5-minute inactivity auto-lock for Private Vault
   useEffect(() => {
@@ -1120,6 +1164,71 @@ export const App: React.FC = () => {
     pushToast('success', 'Switched to BSE', 'Updated Indian NSE symbols to BSE for TradingView embeds.');
   };
 
+  // Market Portfolio Holdings & Journal handlers (View-only tracking; synced across devices)
+  const handleSaveHolding = (input: MarketHoldingInput) => {
+    const now = new Date().toISOString();
+    if (input.id) {
+      setWorkspace((prev) => ({
+        ...prev,
+        marketHoldings: (prev.marketHoldings ?? []).map((h) =>
+          h.id === input.id ? { ...h, ...input, id: h.id, updatedAt: now } : h
+        ),
+      }));
+      pushToast('success', 'Holding Updated', input.symbol);
+    } else {
+      const created: MarketHolding = {
+        id: createId('hold'),
+        ...input,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        marketHoldings: [created, ...(prev.marketHoldings ?? [])],
+      }));
+      pushToast('success', 'Holding Added', input.symbol);
+    }
+  };
+
+  const handleDeleteHolding = (holdingId: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      marketHoldings: (prev.marketHoldings ?? []).filter((h) => h.id !== holdingId),
+    }));
+    pushToast('info', 'Holding Removed');
+  };
+
+  const handleAddJournalItem = (input: MarketJournalInput) => {
+    const created: MarketJournalItem = {
+      id: createId('mjournal'),
+      ...input,
+      done: false,
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      marketJournal: [created, ...(prev.marketJournal ?? [])],
+    }));
+    pushToast('success', 'Market Note Saved', input.symbol);
+  };
+
+  const handleToggleJournalItem = (id: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      marketJournal: (prev.marketJournal ?? []).map((item) =>
+        item.id === id ? { ...item, done: !item.done } : item
+      ),
+    }));
+  };
+
+  const handleDeleteJournalItem = (id: string) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      marketJournal: (prev.marketJournal ?? []).filter((item) => item.id !== id),
+    }));
+    pushToast('info', 'Market Note Deleted');
+  };
+
   // Files Manager handlers (metadata only; binaries live in IndexedDB)
   const handleAddFiles = (newFiles: FileMetadata[]) => {
     setWorkspace((prev) => ({
@@ -1365,6 +1474,82 @@ export const App: React.FC = () => {
     pushToast('success', 'Backup Exported', 'Saved locally with encrypted vault.');
   };
 
+  // Daily Auto-Backup runner (writes 1 encrypted JSON backup/day to connected Google Drive/PC folder or Android Documents/MySpaceOS/Backups)
+  const autoBackupConfigRef = useRef(autoBackupConfig);
+  const autoBackupRunningRef = useRef(false);
+  const autoBackupNotifiedRef = useRef(false);
+  autoBackupConfigRef.current = autoBackupConfig;
+
+  const executeAutoBackup = useCallback(
+    async (force: boolean = false) => {
+      if (autoBackupRunningRef.current) return;
+      autoBackupRunningRef.current = true;
+      try {
+        const payload = buildBackupPayload(workspaceRef.current, encryptedVaultRef.current);
+        const result = await runAutoBackup({
+          payload,
+          config: autoBackupConfigRef.current,
+          force,
+        });
+
+        if (result.status === 'saved' && result.config) {
+          setAutoBackupConfig(result.config);
+          setWorkspace((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              lastBackupAt: result.config!.lastAutoBackupAt,
+              backupBannerDismissedAt: null,
+            },
+          }));
+          pushToast(
+            'success',
+            force ? 'Backup Saved' : 'Daily Auto-Backup Saved',
+            result.folderName
+              ? `Saved ${result.fileName} to ${result.folderName}`
+              : result.fileName
+          );
+          autoBackupNotifiedRef.current = false;
+        } else if (result.status === 'needs_permission' && (force || !autoBackupNotifiedRef.current)) {
+          if (autoBackupConfigRef.current.enabled) {
+            autoBackupNotifiedRef.current = true;
+            pushToast(
+              'info',
+              'Daily Backup Needs Folder Access',
+              'Open Customize & Backup and click Reconnect to resume daily backups.'
+            );
+          }
+        } else if (result.status === 'error' && force) {
+          pushToast('error', 'Auto-Backup Failed', result.error);
+        }
+      } finally {
+        autoBackupRunningRef.current = false;
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (!autoBackupConfig.enabled) return;
+    const startupTimer = window.setTimeout(() => {
+      void executeAutoBackup(false);
+    }, 3000);
+    const intervalId = window.setInterval(() => {
+      void executeAutoBackup(false);
+    }, 30 * 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void executeAutoBackup(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [autoBackupConfig.enabled, executeAutoBackup]);
+
   const handleImportBackup = (payload: BackupPayload, mode: 'merge' | 'replace') => {
     if (mode === 'merge') {
       setWorkspace((prev) => mergeWorkspaces(prev, payload.workspace));
@@ -1449,6 +1634,33 @@ export const App: React.FC = () => {
     );
   }
 
+  if (appLockConfig?.enabled && appLocked) {
+    return (
+      <>
+        <AppLockScreen
+          workspaceName={workspace.settings.workspaceName || 'MySpace OS'}
+          config={appLockConfig}
+          cloudEmail={authUser?.email ?? null}
+          onUnlock={() => setAppLocked(false)}
+          onForgotPinSignOut={() => {
+            disableAppLock();
+            setAppLockConfig(null);
+            setAppLocked(false);
+            if (cloudConfigured && authUser) {
+              void handleSignOut();
+            } else {
+              pushToast('info', 'App Lock Reset', 'PIN lock has been cleared on this device.');
+            }
+          }}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       <Sidebar
@@ -1493,18 +1705,31 @@ export const App: React.FC = () => {
           <span className="text-sm font-semibold truncate">
             {workspace.settings.workspaceName || 'MySpace OS'}
           </span>
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="p-2 -mr-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            aria-label="Search workspace"
-          >
-            <Search className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 -mr-2">
+            {appLockConfig?.enabled && (
+              <button
+                type="button"
+                onClick={() => setAppLocked(true)}
+                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Lock app"
+                title="Lock app"
+              >
+                <Lock className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Search workspace"
+            >
+              <Search className="w-5 h-5" />
+            </button>
+          </div>
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-10 py-6 sm:py-8 max-w-6xl w-full mx-auto space-y-6">
+        <main className="flex-1 px-4 sm:px-6 lg:px-10 py-6 pb-24 sm:py-8 md:pb-8 max-w-6xl w-full mx-auto space-y-6">
           {/* 7-Day Backup Reminder Banner */}
           {showBackupBanner && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
@@ -1600,12 +1825,20 @@ export const App: React.FC = () => {
             <MarketsView
               watchlist={marketWatchlist}
               theme={workspace.settings.theme}
+              currency={workspace.settings.currency ?? '₹'}
+              holdings={workspace.marketHoldings ?? []}
+              journal={workspace.marketJournal ?? []}
               initialTab={marketsInitialTab}
               onConsumeInitialTab={() => setMarketsInitialTab(undefined)}
               onAddSymbol={handleAddMarketSymbol}
               onRemoveSymbol={handleRemoveMarketSymbol}
               onResetWatchlist={handleResetMarketWatchlist}
               onConvertNseToBse={handleConvertNseToBse}
+              onSaveHolding={handleSaveHolding}
+              onDeleteHolding={handleDeleteHolding}
+              onAddJournalItem={handleAddJournalItem}
+              onToggleJournalItem={handleToggleJournalItem}
+              onDeleteJournalItem={handleDeleteJournalItem}
             />
           )}
 
@@ -1715,6 +1948,20 @@ export const App: React.FC = () => {
               onSyncNow={() => void handleManualSync()}
               onOpenSignIn={() => setLocalOnlyBypass(false)}
               onSignOut={() => void handleSignOut()}
+              appLockConfig={appLockConfig}
+              onAppLockChange={(cfg) => {
+                setAppLockConfig(cfg);
+                if (!cfg) {
+                  setAppLocked(false);
+                  pushToast('info', 'App Lock Turned Off');
+                } else {
+                  pushToast('success', 'App Lock Updated', '4-digit PIN is active on this device.');
+                }
+              }}
+              onLockAppNow={() => setAppLocked(true)}
+              autoBackupConfig={autoBackupConfig}
+              onAutoBackupConfigChange={setAutoBackupConfig}
+              onRunAutoBackupNow={() => executeAutoBackup(true)}
             />
           )}
         </main>
@@ -1768,6 +2015,24 @@ export const App: React.FC = () => {
         }
         onExportBackup={handleExportBackup}
         onLockVault={() => lockVault(false)}
+      />
+
+      <MobileBottomNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onQuickTransaction={() => {
+          setActiveView('finance');
+          setAutoOpenNewTransaction(true);
+        }}
+        onQuickFuel={() => setActiveView('fuel')}
+        onQuickTask={() => {
+          setActiveView('tasks');
+          setAutoFocusNewTask(true);
+        }}
+        onQuickNote={() => {
+          setActiveView('notes');
+          setAutoOpenNewNote(true);
+        }}
       />
 
       <ToastContainer

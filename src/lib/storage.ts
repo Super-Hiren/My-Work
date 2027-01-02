@@ -228,6 +228,8 @@ export function createStarterWorkspaceData(): WorkspaceData {
     activityHistory: {},
     aiConversations: [],
     marketWatchlist: DEFAULT_MARKET_WATCHLIST,
+    marketHoldings: [],
+    marketJournal: [],
   };
 }
 
@@ -313,6 +315,8 @@ export function hydrateWorkspaceData(
         : useStarter
           ? DEFAULT_MARKET_WATCHLIST
           : [],
+    marketHoldings: Array.isArray(parsed?.marketHoldings) ? parsed.marketHoldings : [],
+    marketJournal: Array.isArray(parsed?.marketJournal) ? parsed.marketJournal : [],
   };
 }
 

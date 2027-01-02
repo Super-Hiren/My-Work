@@ -5,10 +5,13 @@ export const DEFAULT_VEHICLE_NAME = 'My Vehicle';
 
 export interface ComputedFuelEntry extends FuelLogEntry {
   distanceKm: number | null;
+  endOdometerKm: number | null;
   mileageKmpl: number | null;
   costPerKm: number | null;
   computedPricePerLiter: number;
   isBaseline: boolean;
+  isPending: boolean;
+  isSkipped: boolean;
   isSuspiciousMileage: boolean;
 }
 
@@ -52,8 +55,10 @@ export function roundTo(value: number, decimals: number = 2): number {
 }
 
 /**
- * Calculates distance covered, fuel average (km/L), cost per km, and petrol rate
- * independently per vehicle using chronological odometer readings.
+ * Reserve-to-Reserve fuel calculation:
+ * Each fill-up's petrol (`entry.liters`, `entry.amount`) powers the distance
+ * from `entry.odometerKm` until the NEXT fill-up (`next.odometerKm`).
+ * The latest fill-up stays `isPending: true` until the next KM reading is logged.
  * Returned newest-first for display.
  */
 export function computeFuelHistory(
@@ -87,24 +92,45 @@ export function computeFuelHistory(
 
     for (let i = 0; i < list.length; i += 1) {
       const entry = list[i];
-      const prev = i > 0 ? list[i - 1] : null;
+      const next = i < list.length - 1 ? list[i + 1] : null;
       const computedPricePerLiter =
         entry.liters > 0 && entry.amount > 0 ? roundTo(entry.amount / entry.liters, 2) : 0;
 
-      if (!prev || entry.isResetBaseline) {
+      // Latest fill-up: currently in tank, waiting for next KM reading
+      if (!next) {
         computed.push({
           ...entry,
           distanceKm: null,
+          endOdometerKm: null,
           mileageKmpl: null,
           costPerKm: null,
           computedPricePerLiter,
           isBaseline: true,
+          isPending: true,
+          isSkipped: false,
           isSuspiciousMileage: false,
         });
         continue;
       }
 
-      const distanceRaw = entry.odometerKm - prev.odometerKm;
+      // If the NEXT entry was marked as "Missed previous fill-up", this fill-up's mileage can't be computed accurately
+      if (next.isResetBaseline) {
+        computed.push({
+          ...entry,
+          distanceKm: null,
+          endOdometerKm: null,
+          mileageKmpl: null,
+          costPerKm: null,
+          computedPricePerLiter,
+          isBaseline: true,
+          isPending: false,
+          isSkipped: true,
+          isSuspiciousMileage: false,
+        });
+        continue;
+      }
+
+      const distanceRaw = next.odometerKm - entry.odometerKm;
       const validDistance = Number.isFinite(distanceRaw) && distanceRaw > 0;
       const distanceKm = validDistance ? roundTo(distanceRaw, 1) : null;
       const mileageKmpl =
@@ -115,10 +141,13 @@ export function computeFuelHistory(
       computed.push({
         ...entry,
         distanceKm,
+        endOdometerKm: validDistance ? next.odometerKm : null,
         mileageKmpl,
         costPerKm,
         computedPricePerLiter,
         isBaseline: false,
+        isPending: false,
+        isSkipped: false,
         isSuspiciousMileage: isSuspiciousFuelMileage(mileageKmpl),
       });
     }
@@ -234,7 +263,7 @@ export function fuelLogsToCsv(entries: ComputedFuelEntry[]): string {
       escapeCsvCell(String(e.amount)),
       escapeCsvCell(String(e.liters)),
       escapeCsvCell(e.computedPricePerLiter > 0 ? String(e.computedPricePerLiter) : ''),
-      escapeCsvCell(e.mileageKmpl !== null ? String(e.mileageKmpl) : 'Baseline'),
+      escapeCsvCell(e.mileageKmpl !== null ? String(e.mileageKmpl) : e.isPending ? 'Pending Avg' : 'Skipped'),
       escapeCsvCell(e.costPerKm !== null ? String(e.costPerKm) : ''),
       escapeCsvCell(e.notes ?? ''),
     ].join(',')

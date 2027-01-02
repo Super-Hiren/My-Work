@@ -153,3 +153,26 @@ export async function fetchMarketArticleInline(
   }
   return (await response.json()) as MarketArticleContent;
 }
+
+export interface LiveStockSearchResult {
+  symbol: string;
+  label: string;
+  region: 'india' | 'global';
+  exchange: string;
+}
+
+export async function searchStocksLive(
+  query: string,
+  signal?: AbortSignal
+): Promise<LiveStockSearchResult[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+  const base = getNewsApiBaseUrl();
+  const response = await fetch(`${base}/api/stock-search?q=${encodeURIComponent(clean)}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) return [];
+  const data = (await response.json()) as { items?: LiveStockSearchResult[] };
+  return Array.isArray(data.items) ? data.items : [];
+}

@@ -233,6 +233,35 @@ export interface MarketSymbol {
   region: MarketRegion;
 }
 
+export type MarketHoldingType = 'stock' | 'etf' | 'mf';
+
+export interface MarketHolding {
+  id: string;
+  symbol: string; // e.g., BSE:RELIANCE or HDFC Flexi Cap
+  name: string;
+  type: MarketHoldingType;
+  quantity: number;
+  avgBuyPrice: number;
+  currentPrice: number;
+  buyDate?: string | null;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MarketJournalKind = 'target' | 'support' | 'study' | 'event';
+
+export interface MarketJournalItem {
+  id: string;
+  symbol: string;
+  kind: MarketJournalKind;
+  targetPrice?: number | null;
+  eventDate?: string | null;
+  note: string;
+  done: boolean;
+  createdAt: string;
+}
+
 export type AiMode = 'local' | 'ollama' | 'byok';
 
 export type AiMessageRole = 'user' | 'assistant' | 'system';
@@ -306,6 +335,8 @@ export interface WorkspaceData {
   activityHistory: Record<string, DailyActivityLog>;
   aiConversations: AiConversation[];
   marketWatchlist?: MarketSymbol[];
+  marketHoldings?: MarketHolding[];
+  marketJournal?: MarketJournalItem[];
 }
 
 export type BackupSchemaVersion = 1 | 2;

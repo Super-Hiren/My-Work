@@ -44,6 +44,8 @@ const OPTIONAL_ARRAY_FIELDS = [
   'files',
   'aiConversations',
   'marketWatchlist',
+  'marketHoldings',
+  'marketJournal',
 ] as const;
 
 export function parseBackupFile(rawText: string): BackupPayload {
@@ -176,6 +178,8 @@ export function mergeWorkspaces(current: WorkspaceData, incoming: WorkspaceData)
     activityHistory: mergeActivityHistory(current.activityHistory, incoming.activityHistory),
     aiConversations: mergeById(current.aiConversations, incoming.aiConversations),
     marketWatchlist: mergeMarketWatchlists(current.marketWatchlist, incoming.marketWatchlist),
+    marketHoldings: mergeById(current.marketHoldings ?? [], incoming.marketHoldings ?? []),
+    marketJournal: mergeById(current.marketJournal ?? [], incoming.marketJournal ?? []),
   };
 }
 

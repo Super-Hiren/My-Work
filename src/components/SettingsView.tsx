@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Palette,
   Sun,
@@ -15,8 +15,35 @@ import {
   LogOut,
   Mail,
   Loader2,
+  Lock,
+  KeyRound,
+  FolderCheck,
+  FolderPlus,
+  HardDrive,
+  AlertTriangle,
 } from 'lucide-react';
 import type { CloudSyncStatus } from '../lib/cloudSync';
+import {
+  ANDROID_BACKUP_SUBDIR,
+  clearSavedBackupDirectoryHandle,
+  isDirectoryPickerSupported,
+  loadSavedBackupDirectoryHandle,
+  pickBackupDirectory,
+  queryDirectoryPermission,
+  requestDirectoryPermission,
+  saveAutoBackupConfig,
+  type AutoBackupConfig,
+  type DirectoryPermissionState,
+  type ExtendedDirectoryHandle,
+} from '../lib/autoBackup';
+import { isNativeAndroid } from '../lib/nativePlatform';
+import {
+  disableAppLock,
+  setupAppLockPin,
+  updateAppLockTimeout,
+  verifyAppLockPin,
+  type AppLockConfig,
+} from '../lib/appLock';
 import type {
   AccentColor,
   BackupPayload,
@@ -43,6 +70,12 @@ interface SettingsViewProps {
   onSyncNow?: () => void;
   onOpenSignIn?: () => void;
   onSignOut?: () => void;
+  appLockConfig?: AppLockConfig | null;
+  onAppLockChange?: (config: AppLockConfig | null) => void;
+  onLockAppNow?: () => void;
+  autoBackupConfig?: AutoBackupConfig;
+  onAutoBackupConfigChange?: (config: AutoBackupConfig) => void;
+  onRunAutoBackupNow?: () => Promise<void> | void;
 }
 
 const WIDGET_LABELS: { key: keyof OverviewWidgetSettings; label: string; desc: string }[] = [
@@ -98,9 +131,144 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSyncNow,
   onOpenSignIn,
   onSignOut,
+  appLockConfig = null,
+  onAppLockChange,
+  onLockAppNow,
+  autoBackupConfig,
+  onAutoBackupConfigChange,
+  onRunAutoBackupNow,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingBackup, setPendingBackup] = useState<BackupPayload | null>(null);
+
+  // Daily Auto-Backup folder state (Chrome/Edge Google Drive Desktop folder)
+  const dirPickerSupported = isDirectoryPickerSupported();
+  const nativeAndroid = isNativeAndroid();
+  const [backupDirHandle, setBackupDirHandle] = useState<ExtendedDirectoryHandle | null>(null);
+  const [backupDirPerm, setBackupDirPerm] = useState<DirectoryPermissionState>('prompt');
+  const [backupRunning, setBackupRunning] = useState(false);
+
+  useEffect(() => {
+    if (nativeAndroid || !dirPickerSupported) return;
+    let active = true;
+    loadSavedBackupDirectoryHandle().then(async (saved) => {
+      if (!active || !saved) return;
+      const perm = await queryDirectoryPermission(saved);
+      if (!active) return;
+      setBackupDirHandle(saved);
+      setBackupDirPerm(perm);
+    });
+    return () => {
+      active = false;
+    };
+  }, [nativeAndroid, dirPickerSupported]);
+
+  const updateAutoCfg = (patch: Partial<AutoBackupConfig>) => {
+    if (!autoBackupConfig || !onAutoBackupConfigChange) return;
+    const next = { ...autoBackupConfig, ...patch };
+    saveAutoBackupConfig(next);
+    onAutoBackupConfigChange(next);
+  };
+
+  const handleChooseBackupFolder = async () => {
+    try {
+      const picked = await pickBackupDirectory();
+      if (!picked) return;
+      setBackupDirHandle(picked);
+      setBackupDirPerm('granted');
+      updateAutoCfg({ enabled: true, lastFolderName: picked.name });
+      await onRunAutoBackupNow?.();
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      onShowError(
+        'Folder Selection Failed',
+        err instanceof Error ? err.message : 'Could not connect backup folder.'
+      );
+    }
+  };
+
+  const handleReconnectBackupFolder = async () => {
+    if (!backupDirHandle) return;
+    const perm = await requestDirectoryPermission(backupDirHandle);
+    setBackupDirPerm(perm);
+    if (perm === 'granted') {
+      await onRunAutoBackupNow?.();
+    } else {
+      onShowError('Permission Denied', 'Allow read/write access to save daily backups.');
+    }
+  };
+
+  const handleClearBackupFolder = async () => {
+    await clearSavedBackupDirectoryHandle();
+    setBackupDirHandle(null);
+    setBackupDirPerm('prompt');
+    updateAutoCfg({ lastFolderName: null });
+  };
+
+  // App Lock (4-Digit PIN) modal state
+  const [pinModalMode, setPinModalMode] = useState<'setup' | 'change' | 'disable' | null>(null);
+  const [currentPinInput, setCurrentPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const openPinModal = (mode: 'setup' | 'change' | 'disable') => {
+    setCurrentPinInput('');
+    setNewPinInput('');
+    setConfirmPinInput('');
+    setPinError(null);
+    setPinModalMode(mode);
+  };
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinError(null);
+
+    if (pinModalMode === 'change' || pinModalMode === 'disable') {
+      if (!/^\d{4}$/.test(currentPinInput)) {
+        setPinError('Enter your current 4-digit PIN.');
+        return;
+      }
+      setPinBusy(true);
+      const valid = await verifyAppLockPin(currentPinInput, appLockConfig);
+      if (!valid) {
+        setPinBusy(false);
+        setPinError('Current PIN is incorrect.');
+        return;
+      }
+      if (pinModalMode === 'disable') {
+        disableAppLock();
+        onAppLockChange?.(null);
+        setPinBusy(false);
+        setPinModalMode(null);
+        return;
+      }
+    }
+
+    if (pinModalMode === 'setup' || pinModalMode === 'change') {
+      if (!/^\d{4}$/.test(newPinInput)) {
+        setPinBusy(false);
+        setPinError('PIN must be exactly 4 digits (0-9).');
+        return;
+      }
+      if (newPinInput !== confirmPinInput) {
+        setPinBusy(false);
+        setPinError('PINs do not match.');
+        return;
+      }
+      setPinBusy(true);
+      try {
+        const next = await setupAppLockPin(newPinInput, appLockConfig?.autoLockMinutes ?? 5);
+        onAppLockChange?.(next);
+        setPinModalMode(null);
+      } catch (err) {
+        setPinError(err instanceof Error ? err.message : 'Unable to save PIN.');
+      } finally {
+        setPinBusy(false);
+      }
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -439,6 +607,344 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
       </section>
+
+      {/* Daily Auto-Backup to Google Drive / Local Folder */}
+      {autoBackupConfig && onAutoBackupConfigChange && (
+        <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <HardDrive className="w-4 h-4 accent-text" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Daily Auto-Backup (Google Drive / Folder)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {nativeAndroid
+                    ? `Saves 1 encrypted JSON backup daily to Documents/${ANDROID_BACKUP_SUBDIR}.`
+                    : 'Pick your Google Drive for Desktop folder (e.g. G:\\My Drive\\MySpaceOS-Backups) to save 1 backup every day automatically.'}
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoBackupConfig.enabled}
+                onChange={(e) => updateAutoCfg({ enabled: e.target.checked })}
+                className="rounded border-slate-300"
+              />
+              <span>{autoBackupConfig.enabled ? 'On' : 'Off'}</span>
+            </label>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                {backupDirHandle && backupDirPerm === 'granted' ? (
+                  <FolderCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                ) : nativeAndroid ? (
+                  <FolderCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                ) : backupDirHandle ? (
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                ) : (
+                  <FolderPlus className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    {nativeAndroid
+                      ? `Phone Folder: Documents/${ANDROID_BACKUP_SUBDIR}`
+                      : backupDirHandle
+                        ? `Folder: ${backupDirHandle.name}`
+                        : autoBackupConfig.fallbackDownload
+                          ? 'Mode: Auto-Download JSON once per day'
+                          : 'No backup folder connected yet'}
+                  </div>
+                  <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                    Last auto-backup:{' '}
+                    {autoBackupConfig.lastAutoBackupAt
+                      ? `${new Date(autoBackupConfig.lastAutoBackupAt).toLocaleString()} (${autoBackupConfig.lastFolderName ?? 'saved'})`
+                      : 'Not yet'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!nativeAndroid && backupDirHandle && backupDirPerm !== 'granted' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnectBackupFolder()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium"
+                  >
+                    <FolderCheck className="w-3.5 h-3.5" />
+                    <span>Reconnect</span>
+                  </button>
+                )}
+                {!nativeAndroid && dirPickerSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleChooseBackupFolder()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5 accent-text" />
+                    <span>{backupDirHandle ? 'Change Folder' : 'Choose Google Drive Folder'}</span>
+                  </button>
+                )}
+                {!nativeAndroid && backupDirHandle && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearBackupFolder()}
+                    className="px-2.5 py-1.5 rounded-xl text-xs text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                  >
+                    Disconnect
+                  </button>
+                )}
+                {onRunAutoBackupNow && (
+                  <button
+                    type="button"
+                    disabled={backupRunning}
+                    onClick={() => {
+                      setBackupRunning(true);
+                      Promise.resolve(onRunAutoBackupNow()).finally(() => setBackupRunning(false));
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl accent-bg text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{backupRunning ? 'Saving...' : 'Backup Now'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoBackupConfig.keepLatestCopy}
+                  onChange={(e) => updateAutoCfg({ keepLatestCopy: e.target.checked })}
+                  className="rounded border-slate-300"
+                />
+                <span>Also update <code>myspace-os-backup-latest.json</code></span>
+              </label>
+
+              {!nativeAndroid && (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoBackupConfig.fallbackDownload}
+                    onChange={(e) => updateAutoCfg({ fallbackDownload: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Auto-download to Downloads if no folder is connected</span>
+                </label>
+              )}
+            </div>
+
+            {!nativeAndroid && !dirPickerSupported && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                Direct folder selection requires Chrome or Edge on PC. On this browser, enable Auto-download above (or use the Android APK which saves automatically to Documents/{ANDROID_BACKUP_SUBDIR}).
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* App Lock (4-Digit PIN) */}
+      {onAppLockChange && (
+        <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 accent-text" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  App Lock (4-Digit PIN)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Protect this device with a 4-digit PIN (hashed with SHA-256 locally, never synced).
+                </p>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                appLockConfig?.enabled
+                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+              }`}
+            >
+              {appLockConfig?.enabled ? 'Active' : 'Off'}
+            </span>
+          </div>
+
+          {appLockConfig?.enabled ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <span>Auto-lock:</span>
+                <select
+                  value={appLockConfig.autoLockMinutes}
+                  onChange={(e) => {
+                    const updated = updateAppLockTimeout(Number(e.target.value));
+                    if (updated) onAppLockChange(updated);
+                  }}
+                  aria-label="App lock auto-lock timeout"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs accent-ring"
+                >
+                  <option value={0}>On app open only</option>
+                  <option value={1}>After 1 min idle</option>
+                  <option value={5}>After 5 min idle</option>
+                  <option value={15}>After 15 min idle</option>
+                </select>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {onLockAppNow && (
+                  <button
+                    type="button"
+                    onClick={onLockAppNow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl accent-soft-bg accent-text text-xs font-medium"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Lock Now</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => openPinModal('change')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Change PIN</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPinModal('disable')}
+                  className="px-3 py-1.5 rounded-xl text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                >
+                  Turn Off
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openPinModal('setup')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl accent-bg text-white text-xs sm:text-sm font-medium"
+            >
+              <Lock className="w-4 h-4" />
+              <span>Enable 4-Digit PIN</span>
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* App Lock PIN Modal */}
+      <Modal
+        open={pinModalMode !== null}
+        onClose={() => setPinModalMode(null)}
+        title={
+          pinModalMode === 'setup'
+            ? 'Enable App Lock'
+            : pinModalMode === 'change'
+              ? 'Change App Lock PIN'
+              : 'Turn Off App Lock'
+        }
+        description={
+          pinModalMode === 'disable'
+            ? 'Enter your current 4-digit PIN to disable App Lock on this device.'
+            : 'Choose a 4-digit numeric PIN for this device.'
+        }
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={(e) => void handlePinSubmit(e)} className="space-y-4">
+          {(pinModalMode === 'change' || pinModalMode === 'disable') && (
+            <div>
+              <label
+                htmlFor="current-app-pin"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                Current 4-Digit PIN
+              </label>
+              <input
+                id="current-app-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                required
+                value={currentPinInput}
+                onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-center text-lg font-bold tracking-[0.5em] accent-ring"
+              />
+            </div>
+          )}
+
+          {(pinModalMode === 'setup' || pinModalMode === 'change') && (
+            <>
+              <div>
+                <label
+                  htmlFor="new-app-pin"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  New 4-Digit PIN
+                </label>
+                <input
+                  id="new-app-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  required
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-center text-lg font-bold tracking-[0.5em] accent-ring"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="confirm-app-pin"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1"
+                >
+                  Confirm 4-Digit PIN
+                </label>
+                <input
+                  id="confirm-app-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  required
+                  value={confirmPinInput}
+                  onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-center text-lg font-bold tracking-[0.5em] accent-ring"
+                />
+              </div>
+            </>
+          )}
+
+          {pinError && (
+            <div className="rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {pinError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setPinModalMode(null)}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pinBusy}
+              className={`px-4 py-2 rounded-xl text-white text-sm font-medium disabled:opacity-50 ${
+                pinModalMode === 'disable' ? 'bg-rose-600 hover:bg-rose-700' : 'accent-bg'
+              }`}
+            >
+              {pinModalMode === 'disable' ? 'Turn Off' : 'Save PIN'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Import Confirmation Modal (Merge vs Replace) */}
       <Modal

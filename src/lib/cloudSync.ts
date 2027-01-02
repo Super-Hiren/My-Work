@@ -287,11 +287,14 @@ export function isFreshStarterWorkspace(ws: WorkspaceData): boolean {
     (ws.settings.financeOpeningBalances?.online ?? 0) !== 0 ||
     (ws.settings.financeOpeningBalances?.cash ?? 0) !== 0;
   const hasCustomAi = ws.aiConversations.length > 0;
+  const hasCustomMarkets =
+    (ws.marketHoldings?.length ?? 0) > 0 || (ws.marketJournal?.length ?? 0) > 0;
   return (
     hasOnlyStarterNotes &&
     hasOnlyStarterTasks &&
     !hasCustomFinance &&
     !hasOpeningBalance &&
-    !hasCustomAi
+    !hasCustomAi &&
+    !hasCustomMarkets
   );
 }

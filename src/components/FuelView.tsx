@@ -102,19 +102,23 @@ export const FuelView: React.FC<FuelViewProps> = ({
       : vehicles[0] ?? DEFAULT_VEHICLE_NAME;
   const activeQuickVehicle = quickVehicle.trim() ? quickVehicle : effectiveDefaultVehicle;
 
-  const lastOdoForQuickVehicle = useMemo(() => {
+  const lastEntryForQuickVehicle = useMemo(() => {
     const target = normalizeVehicleName(activeQuickVehicle);
     const hist = computeFuelHistory(fuelLogs, target);
-    return hist.length > 0 ? Math.max(...hist.map((e) => e.odometerKm)) : null;
+    return hist.length > 0 ? hist[0] : null;
   }, [fuelLogs, activeQuickVehicle]);
+  const lastOdoForQuickVehicle = lastEntryForQuickVehicle?.odometerKm ?? null;
 
-  const lastOdoForFormVehicle = useMemo(() => {
+  const lastEntryForFormVehicle = useMemo(() => {
     const target = normalizeVehicleName(formVehicle);
     const hist = computeFuelHistory(fuelLogs, target).filter((e) => e.id !== editingId);
-    return hist.length > 0 ? Math.max(...hist.map((e) => e.odometerKm)) : null;
+    return hist.length > 0 ? hist[0] : null;
   }, [fuelLogs, formVehicle, editingId]);
+  const lastOdoForFormVehicle = lastEntryForFormVehicle?.odometerKm ?? null;
 
   // Live calculator numbers
+  // In 'quick' (Add Entry) mode: Reserve-to-Reserve preview calculates the PREVIOUS fill-up's average
+  // using (newKM - prevKM) ÷ prev.liters. In 'calc' mode: direct (newKM - prevKM) ÷ entered litres.
   const effectiveCalcPrev =
     topCardMode === 'calc'
       ? Number(calcPrevKm)
@@ -131,9 +135,17 @@ export const FuelView: React.FC<FuelViewProps> = ({
     calcNewVal > effectiveCalcPrev
       ? roundTo(calcNewVal - effectiveCalcPrev, 1)
       : null;
+  const litersForCalcAvg =
+    topCardMode === 'quick'
+      ? lastEntryForQuickVehicle?.liters ?? NaN
+      : calcLitersVal;
+  const amountForCalcCost =
+    topCardMode === 'quick'
+      ? lastEntryForQuickVehicle?.amount ?? NaN
+      : calcAmountVal;
   const calcAvg =
-    calcDistance !== null && Number.isFinite(calcLitersVal) && calcLitersVal > 0
-      ? roundTo(calcDistance / calcLitersVal, 2)
+    calcDistance !== null && Number.isFinite(litersForCalcAvg) && litersForCalcAvg > 0
+      ? roundTo(calcDistance / litersForCalcAvg, 2)
       : null;
   const calcSuspicious = isSuspiciousFuelMileage(calcAvg);
   const calcRate =
@@ -141,8 +153,8 @@ export const FuelView: React.FC<FuelViewProps> = ({
       ? roundTo(calcAmountVal / calcLitersVal, 2)
       : null;
   const calcCostPerKm =
-    calcDistance !== null && calcDistance > 0 && Number.isFinite(calcAmountVal) && calcAmountVal > 0
-      ? roundTo(calcAmountVal / calcDistance, 2)
+    calcDistance !== null && calcDistance > 0 && Number.isFinite(amountForCalcCost) && amountForCalcCost > 0
+      ? roundTo(amountForCalcCost / calcDistance, 2)
       : null;
 
   // Live preview inside modal
@@ -155,14 +167,16 @@ export const FuelView: React.FC<FuelViewProps> = ({
       : null;
   const modalDistance =
     !formResetBaseline &&
+    !editingId &&
     lastOdoForFormVehicle !== null &&
     Number.isFinite(modalOdoVal) &&
     modalOdoVal > lastOdoForFormVehicle
       ? roundTo(modalOdoVal - lastOdoForFormVehicle, 1)
       : null;
+  const modalPrevLiters = lastEntryForFormVehicle?.liters ?? NaN;
   const modalAvg =
-    modalDistance !== null && Number.isFinite(modalLitersVal) && modalLitersVal > 0
-      ? roundTo(modalDistance / modalLitersVal, 2)
+    modalDistance !== null && Number.isFinite(modalPrevLiters) && modalPrevLiters > 0
+      ? roundTo(modalDistance / modalPrevLiters, 2)
       : null;
   const modalSuspicious = isSuspiciousFuelMileage(modalAvg);
 
@@ -337,7 +351,7 @@ export const FuelView: React.FC<FuelViewProps> = ({
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {topCardMode === 'quick'
-                  ? 'One single place to log your fill-up and calculate average automatically.'
+                  ? 'Logs today’s fill-up (pending avg) and calculates your previous fill-up’s exact km/L automatically.'
                   : 'Test average (km/L) without saving anything to your history.'}
               </p>
             </div>
@@ -562,7 +576,9 @@ export const FuelView: React.FC<FuelViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 px-4 py-3">
           <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm">
             <div>
-              <span className="text-slate-500 dark:text-slate-400">Average: </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {topCardMode === 'quick' ? 'Prev Avg: ' : 'Average: '}
+              </span>
               <span
                 className={`font-bold tabular-nums ${
                   calcSuspicious
@@ -580,13 +596,17 @@ export const FuelView: React.FC<FuelViewProps> = ({
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400">Rate: </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {topCardMode === 'quick' ? 'New Rate: ' : 'Rate: '}
+              </span>
               <span className="font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
                 {calcRate !== null ? `${formatCurrency(calcRate, currency)}/L` : '—'}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400">Cost/km: </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                {topCardMode === 'quick' ? 'Prev Cost/km: ' : 'Cost/km: '}
+              </span>
               <span className="font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
                 {calcCostPerKm !== null ? `${formatCurrency(calcCostPerKm, currency)}/km` : '—'}
               </span>
@@ -630,7 +650,7 @@ export const FuelView: React.FC<FuelViewProps> = ({
 
         <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 mb-1.5">
-            <span>Latest Fill-Up</span>
+            <span>Latest Avg</span>
             <Award className="w-4 h-4 accent-text" />
           </div>
           <div className="text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
@@ -794,7 +814,7 @@ export const FuelView: React.FC<FuelViewProps> = ({
                       </span>
                       {entry.distanceKm !== null && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300 tabular-nums">
-                          +{entry.distanceKm} km
+                          +{entry.distanceKm} km{entry.endOdometerKm !== null ? ` → ${entry.endOdometerKm.toLocaleString()} km` : ''}
                         </span>
                       )}
                       {entry.mileageKmpl !== null ? (
@@ -811,11 +831,17 @@ export const FuelView: React.FC<FuelViewProps> = ({
                           {entry.mileageKmpl} km/L
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                          {entry.isResetBaseline
-                            ? 'New Starting KM'
-                            : entry.isBaseline
-                              ? 'Starting KM'
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            entry.isPending
+                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {entry.isPending
+                            ? 'Pending Avg'
+                            : entry.isSkipped
+                              ? 'Skipped (Missed Next)'
                               : 'Check KM'}
                         </span>
                       )}
@@ -844,9 +870,9 @@ export const FuelView: React.FC<FuelViewProps> = ({
                         </>
                       )}
                     </div>
-                    {entry.isBaseline && computedHistory.length === 1 && (
-                      <p className="text-[11px] text-sky-600 dark:text-sky-400">
-                        Starting KM saved — add your next fill-up KM to see your average (km/L).
+                    {entry.isPending && (
+                      <p className="text-[11px] text-indigo-600 dark:text-indigo-400">
+                        Running on this {entry.liters} L — next fill-up KM nakho etle aa petrol ni exact avg (km/L) mali jashe.
                       </p>
                     )}
                     {!entry.isBaseline && entry.distanceKm === null && (
@@ -1016,7 +1042,7 @@ export const FuelView: React.FC<FuelViewProps> = ({
               {modalAvg !== null && (
                 <span className="inline-flex items-center gap-1">
                   {modalSuspicious && <AlertTriangle className="w-3.5 h-3.5" />}
-                  Avg: <strong>{modalAvg} km/L</strong>
+                  Prev Avg: <strong>{modalAvg} km/L</strong>
                 </span>
               )}
               {modalSuspicious && (

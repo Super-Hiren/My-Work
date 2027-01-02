@@ -34,33 +34,36 @@ function makeLog(overrides: Partial<FuelLogEntry> = {}): FuelLogEntry {
 }
 
 describe('Fuel & Mileage calculation helpers', () => {
-  it('computes distance, km/L average, cost/km, and petrol rate independently per vehicle', () => {
+  it('computes reserve-to-reserve distance, km/L average, cost/km, and pending status per vehicle', () => {
     const logs: FuelLogEntry[] = [
-      makeLog({ id: 'a1', vehicle: 'Activa', date: '2026-12-01', odometerKm: 10000, amount: 500, liters: 5 }),
-      makeLog({ id: 'a2', vehicle: 'Activa', date: '2026-12-10', odometerKm: 10250, amount: 500, liters: 5 }), // 250 / 5 = 50 km/L
-      makeLog({ id: 'a3', vehicle: 'Activa', date: '2026-12-20', odometerKm: 10610, amount: 600, liters: 6 }), // 360 / 6 = 60 km/L
-      makeLog({ id: 'c1', vehicle: 'Car', date: '2026-12-05', odometerKm: 50000, amount: 2000, liters: 20 }), // baseline
-      makeLog({ id: 'c2', vehicle: 'Car', date: '2026-12-18', odometerKm: 50320, amount: 2000, liters: 20 }), // 320 / 20 = 16 km/L
+      makeLog({ id: 'a1', vehicle: 'Activa', date: '2026-12-01', odometerKm: 10000, amount: 500, liters: 5 }), // 250 / 5 = 50 km/L (to 10250)
+      makeLog({ id: 'a2', vehicle: 'Activa', date: '2026-12-10', odometerKm: 10250, amount: 600, liters: 6 }), // 360 / 6 = 60 km/L (to 10610)
+      makeLog({ id: 'a3', vehicle: 'Activa', date: '2026-12-20', odometerKm: 10610, amount: 500, liters: 5 }), // Pending avg (currently in tank)
+      makeLog({ id: 'c1', vehicle: 'Car', date: '2026-12-05', odometerKm: 50000, amount: 2000, liters: 20 }), // 320 / 20 = 16 km/L
+      makeLog({ id: 'c2', vehicle: 'Car', date: '2026-12-18', odometerKm: 50320, amount: 2000, liters: 20 }), // Pending avg
     ];
 
     expect(computeFuelHistory(
       [
-        makeLog({ id: 'v1', vehicle: 'Shine', odometerKm: 10000 }),
-        makeLog({ id: 'v2', vehicle: 'shine', date: '2026-12-10', odometerKm: 10250, liters: 5 }),
+        makeLog({ id: 'v1', vehicle: 'Shine', odometerKm: 10000, liters: 5 }),
+        makeLog({ id: 'v2', vehicle: 'shine', date: '2026-12-10', odometerKm: 10250, liters: 4 }),
       ],
       'Shine'
-    )[0].mileageKmpl).toBe(50);
+    ).find((e) => e.id === 'v1')?.mileageKmpl).toBe(50); // 250 / 5 (previous fill-up's litres!)
 
     expect(getUniqueVehicles(logs)).toEqual(['Activa', 'Car']);
 
     const activaHistory = computeFuelHistory(logs, 'Activa');
     expect(activaHistory.map((e) => e.id)).toEqual(['a3', 'a2', 'a1']);
-    expect(activaHistory[0].distanceKm).toBe(360);
-    expect(activaHistory[0].mileageKmpl).toBe(60);
-    expect(activaHistory[0].costPerKm).toBe(1.67);
-    expect(activaHistory[0].computedPricePerLiter).toBe(100);
-    expect(activaHistory[2].isBaseline).toBe(true);
-    expect(activaHistory[2].mileageKmpl).toBeNull();
+    expect(activaHistory[0].isPending).toBe(true);
+    expect(activaHistory[0].mileageKmpl).toBeNull();
+    expect(activaHistory[1].distanceKm).toBe(360);
+    expect(activaHistory[1].endOdometerKm).toBe(10610);
+    expect(activaHistory[1].mileageKmpl).toBe(60);
+    expect(activaHistory[1].costPerKm).toBe(1.67);
+    expect(activaHistory[1].computedPricePerLiter).toBe(100);
+    expect(activaHistory[2].distanceKm).toBe(250);
+    expect(activaHistory[2].mileageKmpl).toBe(50);
 
     const summary = calculateFuelSummary(activaHistory);
     expect(summary.totalDistanceKm).toBe(610); // 250 + 360
@@ -77,8 +80,35 @@ describe('Fuel & Mileage calculation helpers', () => {
 
     const csv = fuelLogsToCsv(activaHistory);
     expect(csv).toContain('Average (km/L)');
-    expect(csv).toContain('Baseline');
+    expect(csv).toContain('Pending Avg');
     expect(csv).toContain('60');
+  });
+
+  it('handles changing petrol prices accurately (Shine 4.86L @ ₹107/L then 5.20L @ ₹100/L)', () => {
+    const logs: FuelLogEntry[] = [
+      makeLog({ id: 's1', vehicle: 'Shine', date: '2026-12-20', odometerKm: 13610, amount: 520, liters: 4.86 }),
+      makeLog({ id: 's2', vehicle: 'Shine', date: '2027-01-02', odometerKm: 13980, amount: 520, liters: 5.2 }),
+    ];
+
+    const hist = computeFuelHistory(logs, 'Shine');
+    // Latest entry (5.20 L @ ₹100/L) has NOT been burned yet → Pending Avg!
+    expect(hist[0].id).toBe('s2');
+    expect(hist[0].isPending).toBe(true);
+    expect(hist[0].mileageKmpl).toBeNull();
+    expect(hist[0].computedPricePerLiter).toBe(100);
+
+    // Previous entry (4.86 L @ ₹107/L) powered 370 km → 370 / 4.86 = 76.13 km/L!
+    expect(hist[1].id).toBe('s1');
+    expect(hist[1].distanceKm).toBe(370);
+    expect(hist[1].endOdometerKm).toBe(13980);
+    expect(hist[1].mileageKmpl).toBe(76.13);
+    expect(hist[1].costPerKm).toBe(1.41);
+
+    const summary = calculateFuelSummary(hist);
+    expect(summary.avgMileageKmpl).toBe(76.13);
+    expect(summary.totalAmount).toBe(1040);
+    expect(summary.totalLiters).toBe(10.06);
+    expect(summary.latestPricePerLiter).toBe(100);
   });
 
   it('persists fuelLogs cleanly in localStorage', () => {
@@ -169,15 +199,16 @@ describe('FuelView UI', () => {
       makeLog({ id: 's2', vehicle: 'Shine', date: '2026-12-30', odometerKm: 14320, amount: 520, liters: 4.86 }),
     ];
     const suspicious = computeFuelHistory(logs, 'Shine');
-    expect(suspicious[0].mileageKmpl).toBe(146.09);
-    expect(suspicious[0].isSuspiciousMileage).toBe(true);
+    expect(suspicious[1].mileageKmpl).toBe(146.09);
+    expect(suspicious[1].isSuspiciousMileage).toBe(true);
 
     const fixed = computeFuelHistory(
       [logs[0], { ...logs[1], isResetBaseline: true }],
       'Shine'
     );
-    expect(fixed[0].isBaseline).toBe(true);
-    expect(fixed[0].mileageKmpl).toBeNull();
+    expect(fixed[0].isPending).toBe(true);
+    expect(fixed[1].isSkipped).toBe(true);
+    expect(fixed[1].mileageKmpl).toBeNull();
     expect(calculateFuelSummary(fixed).avgMileageKmpl).toBeNull();
   });
 });

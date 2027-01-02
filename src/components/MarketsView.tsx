@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Briefcase,
+  Calculator,
+  Clock,
   ExternalLink,
   Globe,
   LineChart,
@@ -7,17 +10,23 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Target,
   Trash2,
   TrendingUp,
   WifiOff,
   List,
   Info,
 } from 'lucide-react';
-import type { MarketRegion, MarketSymbol, ThemeMode } from '../types/workspace';
+import type {
+  MarketHolding,
+  MarketJournalItem,
+  MarketRegion,
+  MarketSymbol,
+  ThemeMode,
+} from '../types/workspace';
 import {
   INDIA_MARKET_NEWS_LINKS,
   MARKET_REGIONS,
-  PRESET_MARKET_SYMBOLS,
   TRADINGVIEW_WIDGET_SCRIPTS,
   buildAdvancedChartConfig,
   buildMarketQuotesConfig,
@@ -31,19 +40,33 @@ import {
 } from '../lib/markets';
 import { TradingViewWidget } from './TradingViewWidget';
 import { MarketNewsPanel } from './MarketNewsPanel';
+import { GlobalMarketsTab } from './GlobalMarketsTab';
+import { MarketPortfolioTab, type MarketHoldingInput } from './MarketPortfolioTab';
+import { MarketCalculatorsTab } from './MarketCalculatorsTab';
+import { MarketJournalTab, type MarketJournalInput } from './MarketJournalTab';
+import { LiveStockSearchBox } from './LiveStockSearchBox';
+import { getMarketSessionStatus } from '../lib/marketTools';
 import { Modal } from './Modal';
 
-export type MarketsTab = 'overview' | 'watchlist' | 'news';
+export type MarketsTab = 'overview' | 'global' | 'watchlist' | 'news' | 'portfolio' | 'tools' | 'journal';
 
 interface MarketsViewProps {
   watchlist: MarketSymbol[];
   theme: ThemeMode;
+  currency?: string;
+  holdings?: MarketHolding[];
+  journal?: MarketJournalItem[];
   initialTab?: MarketsTab;
   onConsumeInitialTab?: () => void;
   onAddSymbol: (item: MarketSymbol) => void;
   onRemoveSymbol: (symbol: string) => void;
   onResetWatchlist: () => void;
   onConvertNseToBse?: () => void;
+  onSaveHolding?: (input: MarketHoldingInput) => void;
+  onDeleteHolding?: (id: string) => void;
+  onAddJournalItem?: (input: MarketJournalInput) => void;
+  onToggleJournalItem?: (id: string) => void;
+  onDeleteJournalItem?: (id: string) => void;
 }
 
 const REGION_BADGE_CLASS: Record<MarketRegion, string> = {
@@ -56,14 +79,28 @@ const REGION_BADGE_CLASS: Record<MarketRegion, string> = {
 export const MarketsView: React.FC<MarketsViewProps> = ({
   watchlist,
   theme,
+  currency = '₹',
+  holdings = [],
+  journal = [],
   initialTab,
   onConsumeInitialTab,
   onAddSymbol,
   onRemoveSymbol,
   onResetWatchlist,
   onConvertNseToBse,
+  onSaveHolding,
+  onDeleteHolding,
+  onAddJournalItem,
+  onToggleJournalItem,
+  onDeleteJournalItem,
 }) => {
   const [activeTab, setActiveTab] = useState<MarketsTab>(initialTab ?? 'overview');
+  const [marketStatus, setMarketStatus] = useState(() => getMarketSessionStatus());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setMarketStatus(getMarketSessionStatus()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
   const [regionFilter, setRegionFilter] = useState<'all' | MarketRegion>('all');
   const [selectedSymbol, setSelectedSymbol] = useState<string>(
     watchlist[0]?.symbol ?? 'BSE:SENSEX'
@@ -268,6 +305,42 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         </div>
       )}
 
+      {/* Live India & US Market Session Status Strip */}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+          <Clock className="w-3.5 h-3.5 accent-text" />
+          <span className="font-medium tabular-nums">{marketStatus.istTimeLabel}</span>
+        </span>
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium border ${
+            marketStatus.indiaOpen
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300'
+              : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-400'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              marketStatus.indiaOpen ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+            }`}
+          />
+          <span>India (BSE/NSE): {marketStatus.indiaLabel}</span>
+        </span>
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-medium border ${
+            marketStatus.usOpen
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300'
+              : 'bg-slate-100 border-slate-200 text-slate-600 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-400'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              marketStatus.usOpen ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+            }`}
+          />
+          <span>US (NASDAQ/NYSE): {marketStatus.usLabel}</span>
+        </span>
+      </div>
+
       {/* Live Ticker Tape */}
       <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
         {isOnline ? (
@@ -285,12 +358,16 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80">
           {(
             [
               { id: 'overview', label: 'Overview & Chart', icon: LineChart },
+              { id: 'global', label: 'Global Markets', icon: Globe },
               { id: 'watchlist', label: 'Watchlist Table', icon: List },
               { id: 'news', label: 'Market News', icon: Newspaper },
+              { id: 'portfolio', label: 'Portfolio', icon: Briefcase },
+              { id: 'tools', label: 'Calculators', icon: Calculator },
+              { id: 'journal', label: 'Targets & Study', icon: Target },
             ] as { id: MarketsTab; label: string; icon: React.ComponentType<{ className?: string }> }[]
           ).map((tab) => {
             const Icon = tab.icon;
@@ -314,7 +391,7 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         </div>
 
         {/* Region Filter Chips (for Overview & Watchlist) */}
-        {activeTab !== 'news' && (
+        {(activeTab === 'overview' || activeTab === 'watchlist') && (
           <div className="flex flex-wrap gap-1.5">
             {(['all', ...MARKET_REGIONS.map((r) => r.id)] as ('all' | MarketRegion)[]).map(
               (region) => (
@@ -341,6 +418,18 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
       {/* TAB 1: Overview & Chart + Stock Market News */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          {/* Quick Live Stock Search (Indian BSE/NSE & Global — no ticker code needed) */}
+          <LiveStockSearchBox
+            compact
+            isOnline={isOnline}
+            watchlist={watchlist}
+            onAddSymbol={(item) => {
+              onAddSymbol(item);
+              setSelectedSymbol(item.symbol);
+            }}
+            onViewChart={handleSelectSymbolForChart}
+          />
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Watchlist Sidebar */}
             <section className="lg:col-span-4 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs flex flex-col max-h-[540px]">
@@ -468,6 +557,25 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         </div>
       )}
 
+      {/* TAB 1B: Live Global Markets Pulse (Zero code memorizing!) */}
+      {activeTab === 'global' && (
+        <GlobalMarketsTab
+          theme={theme}
+          isOnline={isOnline}
+          refreshNonce={refreshNonce}
+          watchlist={watchlist}
+          onRetry={() => {
+            setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+            setRefreshNonce((n) => n + 1);
+          }}
+          onViewChart={handleSelectSymbolForChart}
+          onAddSymbol={(item) => {
+            onAddSymbol(item);
+            setSelectedSymbol(item.symbol);
+          }}
+        />
+      )}
+
       {/* TAB 2: Live Watchlist Quotes Table & Management */}
       {activeTab === 'watchlist' && (
         <div className="space-y-6">
@@ -592,6 +700,30 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         </div>
       )}
 
+      {/* TAB 4: Portfolio Holdings (View-Only P&L Tracker) */}
+      {activeTab === 'portfolio' && (
+        <MarketPortfolioTab
+          holdings={holdings}
+          currency={currency}
+          onSaveHolding={onSaveHolding ?? (() => {})}
+          onDeleteHolding={onDeleteHolding ?? (() => {})}
+        />
+      )}
+
+      {/* TAB 5: Stock Market Calculators (SIP / Lumpsum / Avg Down / P&L) */}
+      {activeTab === 'tools' && <MarketCalculatorsTab currency={currency} />}
+
+      {/* TAB 6: Price Targets, Results & Research Hub */}
+      {activeTab === 'journal' && (
+        <MarketJournalTab
+          items={journal}
+          currency={currency}
+          onAddItem={onAddJournalItem ?? (() => {})}
+          onToggleItem={onToggleJournalItem ?? (() => {})}
+          onDeleteItem={onDeleteJournalItem ?? (() => {})}
+        />
+      )}
+
       {/* Add Symbol Modal */}
       <Modal
         open={addModalOpen}
@@ -601,6 +733,30 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleAddSubmit} className="space-y-4">
+          {/* Live Indian (BSE/NSE) & Global stock search (NO need to remember ticker codes!) */}
+          <div className="space-y-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Live Search — Any Indian (BSE/NSE) or Global Stock
+            </div>
+            <LiveStockSearchBox
+              autoFocus
+              isOnline={isOnline}
+              watchlist={watchlist}
+              onAddSymbol={(item) => {
+                onAddSymbol(item);
+                setSelectedSymbol(item.symbol);
+              }}
+              onViewChart={(symbol) => {
+                handleSelectSymbolForChart(symbol);
+                setAddModalOpen(false);
+              }}
+            />
+          </div>
+
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Or Add Custom Symbol Code
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
@@ -669,36 +825,6 @@ export const MarketsView: React.FC<MarketsViewProps> = ({
               {formError}
             </div>
           )}
-
-          {/* Quick-Add Popular Symbols */}
-          <div className="space-y-2 pt-1">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Quick Add Popular Tickers
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {PRESET_MARKET_SYMBOLS.map((preset) => {
-                const alreadyAdded = existingSymbolSet.has(normalizeMarketSymbol(preset.symbol));
-                return (
-                  <button
-                    key={preset.symbol}
-                    type="button"
-                    disabled={alreadyAdded}
-                    onClick={() => {
-                      onAddSymbol(preset);
-                      setSelectedSymbol(preset.symbol);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                      alreadyAdded
-                        ? 'border-slate-200 dark:border-slate-800 text-slate-400 opacity-60 cursor-default'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:accent-soft-bg hover:accent-text'
-                    }`}
-                  >
-                    + {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
